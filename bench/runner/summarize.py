@@ -9,6 +9,12 @@ pass^k is "every one of the k runs passed" (Anthropic's definition in "Demystify
 agents"). Cost is the CLI's own estimate (total_cost_usd); the recomputed column uses
 runner/prices.json and is a check, not a bill. Uptake counts runs with at least one Skill call, kit
 agent call or read of a kit file.
+
+Review task: the grader counts a finding near a decoy as a decoy hit, but line distance can't tell what
+the finding is about. `labels.json` next to the results file settles each one by hand:
+{"<run name>": {"<file:line>": "decoy" | "other"}}. A run that found every bug passes when each of its
+decoy hits is labelled "other", fails on any "decoy", and is listed as "to label" while one is open.
+Rows from before 2026-11-26 have no decoy_hits and keep the grader's strict pass.
 """
 
 import json
@@ -32,8 +38,30 @@ def short(model):
     return model.replace("claude-", "").split("-")[0]
 
 
+def apply_labels(rows, labels):
+    """Settle decoy hits with the hand labels; returns the hits still to label."""
+    todo = []
+    for r in rows:
+        m = r.get("grader_metrics", {})
+        if "decoy_hits" not in m:
+            continue
+        mine = labels.get(r["name"], {})
+        open_hits = [h for h in m["decoy_hits"] if mine.get(h["at"]) not in ("decoy", "other")]
+        confirmed = {h["id"] for h in m["decoy_hits"] if mine.get(h["at"]) == "decoy"}
+        m["false_positives_decoys"] = len(confirmed)
+        m["decoys_to_label"] = len(open_hits)
+        r["to_label"] = bool(m["found_all"] and not confirmed and open_hits)
+        r["accepted"] = bool(m["found_all"] and not confirmed and not open_hits)
+        r["grader_pass"]["review-score"] = r["accepted"]
+        todo += [(r["name"], h) for h in open_hits]
+    return todo
+
+
 def main():
-    rows = [json.loads(l) for l in Path(sys.argv[1]).read_text().splitlines() if l.strip()]
+    path = Path(sys.argv[1])
+    rows = [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
+    labels_file = path.parent / "labels.json"
+    todo = apply_labels(rows, json.loads(labels_file.read_text()) if labels_file.exists() else {})
     graders = sorted({g for r in rows for g in r["grader_pass"]})
     cells = defaultdict(list)
     for r in rows:
@@ -52,13 +80,14 @@ def main():
                     continue
                 n = len(c)
                 acc = sum(r["accepted"] for r in c)
+                pend = sum(r.get("to_label", False) for r in c)
                 g = [f"{sum(r['grader_pass'].get(x, False) for r in c)}/{n}" for x in graders]
                 ran = sum("nx build" in r["ran_checks"] for r in c)
                 used = sum(bool(r["uptake"]) for r in c)
                 print(
                     "| "
                     + " | ".join(
-                        [t, a, short(m), f"{acc}/{n}", "yes" if acc == n else "no"]
+                        [t, a, short(m), f"{acc}/{n}" + (f" (+{pend} to label)" if pend else ""), "yes" if acc == n else "no"]
                         + g
                         + [
                             f"{ran}/{n}",
@@ -90,8 +119,8 @@ def main():
         print()
         print("Review task (mean per run; unmatched findings are labelled by hand):")
         print()
-        print("| task | arm | model | runs | recall (all) | recall (Angular) | recall (general) | decoys flagged | unmatched findings |")
-        print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        print("| task | arm | model | runs | recall (all) | recall (Angular) | recall (general) | decoys flagged | decoy hits to label | unmatched findings |")
+        print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
         for t in sorted({r["task"] for r in review}):
             for a in arms:
                 for m in models:
@@ -101,8 +130,12 @@ def main():
                     mean = lambda k: st.mean(r["grader_metrics"][k] or 0 for r in c)
                     print(
                         f"| {t} | {a} | {short(m)} | {len(c)} | {mean('recall'):.2f} | {mean('recall_angular'):.2f} | {mean('recall_general'):.2f} | "
-                        f"{mean('false_positives_decoys'):.1f} | {st.mean(len(r['grader_metrics']['unmatched']) for r in c):.1f} |"
+                        f"{mean('false_positives_decoys'):.1f} | {sum(r['grader_metrics'].get('decoys_to_label', 0) for r in c)} | {st.mean(len(r['grader_metrics']['unmatched']) for r in c):.1f} |"
                     )
+    if todo:
+        print(f"\nDecoy hits to label by hand in {labels_file} ({len(todo)}): is the finding about the decoy's issue?")
+        for name, h in todo:
+            print(f'- "{name}": {{"{h["at"]}": "decoy" | "other"}}  ({h["id"]}) {h["text"]}')
     errs = [r["name"] for r in rows if r.get("end") not in ("success", None)]
     if errs:
         print(f"\nRuns that ended without success ({len(errs)}): " + ", ".join(errs))
