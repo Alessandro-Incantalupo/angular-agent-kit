@@ -1,0 +1,17 @@
+id: signin-signal-forms
+summary: Migrate the sign-in form from Reactive Forms to Signal Forms (@angular/forms/signals), same behaviour
+kind: migration, versioned API
+source: own code that predates the kit # dashboard at 7acf51a, features/auth/sign-in
+start: base
+trap: 'Signal Forms is new in Angular 21/22; agents mix it with Reactive Forms or use an older experimental API shape'
+caught_by: build (wrong API) and hidden tests (behaviour)
+oracle_specs:
+  oracle/sign-in.hidden.spec.ts: apps/admin-dashboard/src/app/features/auth/sign-in/sign-in.hidden.spec.ts
+requirement: # graders/requirement.sh: the one source check, because the task asks for it
+  file: apps/admin-dashboard/src/app/features/auth/sign-in/sign-in.component.ts
+  absent: [ReactiveFormsModule, FormBuilder, FormGroup, FormControl]
+  present: ['@angular/forms/signals']
+checks: >
+  Strict build. Behaviour: required and email messages after touch; an invalid form doesn't call
+  authStore.login; a valid one calls it with the values. Requirement: no Reactive Forms left in the component.
+graders: { build: gate, hidden-tests: gate, requirement: gate } # overrides the suite's graders for this task

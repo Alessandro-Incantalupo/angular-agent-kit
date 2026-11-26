@@ -80,20 +80,29 @@ def plugin_dir(arm):
     return d
 
 
-def fresh_workspace(name):
+def task_conf(task_id):
+    return load(ROOT / "tasks" / task_id / "task.yaml")
+
+
+def fresh_workspace(name, task_id=None):
     ws = WORK / "runs" / name
     if ws.exists():
         shutil.rmtree(ws)
     ws.parent.mkdir(parents=True, exist_ok=True)
     sh(["git", "clone", "-q", str(base_dir()), str(ws)])
     sh("pnpm install --offline --frozen-lockfile", cwd=ws)
+    start = task_conf(task_id).get("start_patch") if task_id else None
+    if start:  # the review task starts from one commit on top of the base
+        sh(["git", "apply", str(ROOT / "tasks" / task_id / start)], cwd=ws)
+        sh("git add -A && git -c user.name=dev -c user.email=dev@localhost commit -q -m 'feat(users): notifications panel and user list changes'", cwd=ws)
     return ws
 
 
 def grade(task_id, ws, graders):
+    graders = task_conf(task_id).get("graders", graders)
     """Each grader is graders/<id>.sh <workspace> <task_dir> and prints {"pass": bool, "details": str}.
     A run is accepted when every grader marked "gate" passes; "report" graders are shown apart."""
-    passes, details = {}, {}
+    passes, details, metrics = {}, {}, {}
     for gid in graders:
         r = sh([str(ROOT / "graders" / f"{gid}.sh"), str(ws), str(ROOT / "tasks" / task_id)], check=False)
         try:
@@ -102,7 +111,9 @@ def grade(task_id, ws, graders):
             out = {"pass": False, "details": f"grader crashed: {(r.stderr or r.stdout)[-300:]}"}
         passes[gid] = bool(out["pass"])
         details[gid] = out.get("details", "")
+        metrics.update({k: v for k, v in out.items() if k not in ("pass", "details")})
     accepted = all(passes[g] for g, kind in graders.items() if kind == "gate")
+    grade.metrics = metrics
     return accepted, passes, details
 
 
@@ -187,6 +198,7 @@ def read_transcript(path, kit_dir, plugin, prices):
         "is_error": res.get("is_error"),
         "subtype": res.get("subtype"),
         "result_text": (res.get("result") or "")[:300],
+        "answer": res.get("result") or "",
         "plugins": plugins,
         "plugin_errors": init.get("plugin_errors") or [],
         "memory": memory,
@@ -269,14 +281,18 @@ def main():
             variants = [("start", None, False), ("reference", ROOT / "tasks" / t / "reference.patch", True)]
             variants += [(w.stem, w, False) for w in sorted(oracle.glob("wrong*.patch"))]
             variants += [(e.stem, e, True) for e in sorted(oracle.glob("equivalent*.patch"))]
+            if task_conf(t).get("kind", "").startswith("review"):
+                variants = [(rv.stem, rv, rv.stem.startswith("perfect")) for rv in sorted(oracle.glob("*-review.txt"))]
             for variant, patch, want in variants:
-                ws = fresh_workspace(f"validate-{t}-{variant}")
-                if patch:
+                ws = fresh_workspace(f"validate-{t}-{variant}", t)
+                if patch and patch.suffix == ".txt":
+                    Path(f"{ws}.answer.txt").write_text(patch.read_text())
+                elif patch:
                     sh(["git", "apply", str(patch)], cwd=ws)
                 acc, passes, det = grade(t, ws, graders)
                 good = acc == want
                 bad += not good
-                print(json.dumps({"task": t, "variant": variant, "want": want, "accepted": acc, "ok": good, "grader_pass": passes, "details": det}), flush=True)
+                print(json.dumps({"task": t, "variant": variant, "want": want, "accepted": acc, "ok": good, "grader_pass": passes, "details": det, "metrics": grade.metrics}), flush=True)
         sys.exit(1 if bad else 0)
 
     todo = plan(suite, arms)
@@ -313,14 +329,15 @@ def main():
             continue
         arm = arms[a]
         kit = plugin_dir(arm)
-        task = load(ROOT / "tasks" / t / "task.yaml")
+        task = task_conf(t)
         name = f"{t}--{a}--{short(m)}--{k}"
-        ws = fresh_workspace(name)
+        ws = fresh_workspace(name, t)
         tr = WORK / "runs" / f"{name}.jsonl"
         t0 = time.time()
         run_agent(ws, ROOT / "tasks" / t / "PROMPT.md", tr, m, kit, task.get("kit_agent") if kit else None, budget)
         wall = round((time.time() - t0) / 60, 2)
         f = read_transcript(tr, kit, arm.get("plugin"), prices)
+        Path(f"{ws}.answer.txt").write_text(f["answer"])
         files, lines, names = diff_scope(ws)
         acc, passes, det = grade(t, ws, graders)
         row = {
@@ -335,6 +352,7 @@ def main():
             "accepted": acc,
             "grader_pass": passes,
             "grader_details": det,
+            "grader_metrics": grade.metrics,
             "tokens_in": f["tokens_in"],
             "tokens_out": f["tokens_out"],
             "cost_usd": f["cost_usd"],

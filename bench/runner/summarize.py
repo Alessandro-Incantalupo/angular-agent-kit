@@ -85,6 +85,24 @@ def main():
                 f"{money(sum(rec)) if None not in rec else 'n/a'} | {money(per_accepted(c))} | {sum(r['wall_min'] for r in c):.1f} | "
                 f"{st.median(r['tokens_in'] or 0 for r in c):,.0f} | {st.median(r['tokens_out'] or 0 for r in c):,.0f} |"
             )
+    review = [r for r in rows if "recall" in r.get("grader_metrics", {})]
+    if review:
+        print()
+        print("Review task (mean per run; unmatched findings are labelled by hand):")
+        print()
+        print("| task | arm | model | runs | recall (all) | recall (Angular) | recall (general) | decoys flagged | unmatched findings |")
+        print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        for t in sorted({r["task"] for r in review}):
+            for a in arms:
+                for m in models:
+                    c = [r for r in review if r["task"] == t and r["arm"] == a and r["model_requested"] == m]
+                    if not c:
+                        continue
+                    mean = lambda k: st.mean(r["grader_metrics"][k] or 0 for r in c)
+                    print(
+                        f"| {t} | {a} | {short(m)} | {len(c)} | {mean('recall'):.2f} | {mean('recall_angular'):.2f} | {mean('recall_general'):.2f} | "
+                        f"{mean('false_positives_decoys'):.1f} | {st.mean(len(r['grader_metrics']['unmatched']) for r in c):.1f} |"
+                    )
     errs = [r["name"] for r in rows if r.get("end") not in ("success", None)]
     if errs:
         print(f"\nRuns that ended without success ({len(errs)}): " + ", ".join(errs))

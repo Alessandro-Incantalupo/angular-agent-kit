@@ -1,0 +1,13 @@
+id: review-planted
+summary: Review one commit (a notifications panel and user list changes) with 8 planted bugs and 4 decoys
+kind: review, no edits
+source: own # the commit, the bugs and the decoys are written by an outside author who didn't read the kit
+start: base
+start_patch: start.patch # applied and committed on top of the base, so the agent reviews `git show HEAD`
+kit_agent: angular-agent-kit:angular-reviewer # the kit arm runs the kit's reviewer directly (--agent); other arms get a plain session
+graders: { review-score: gate } # pass = all 8 found and no decoy flagged; recall per group, decoy flags and unmatched findings are reported
+answer_key: oracle/answer-key.json # bugs and decoys with file and line range; 5 in the kit's area (angular), 3 outside it (general)
+labels: results/<suite>/labels.json # findings that match neither a bug nor a decoy, labelled real or not by hand
+checks: >
+  Recall for all 8, for the 5 Angular ones and for the 3 general ones; decoys flagged (false positives);
+  unmatched findings, labelled by hand. A finding hits when the file matches and the line is within 3.

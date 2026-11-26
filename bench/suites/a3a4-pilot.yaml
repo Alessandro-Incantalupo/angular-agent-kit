@@ -1,0 +1,11 @@
+id: a3a4-pilot
+question: Do the migration (A3) and review (A4) tasks leave room for the kit, with nothing added, on a cheap and a strong model?
+decision: the table in PLAN.md section 6 (ceiling, floor, gap); A4 reports recall instead of a pass count
+tasks: [signin-signal-forms, review-planted]
+arms: [none]
+models: [claude-haiku-5-5, claude-opus-5-5]
+agent: claude-code
+graders: { build: gate, hidden-tests: gate } # A3 and A4 override this in their task.yaml
+trials: 3
+seed: 5
+budget: { max_usd_per_trial: 3, timeout_min_per_trial: 15 }
