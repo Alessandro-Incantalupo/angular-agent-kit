@@ -6,6 +6,10 @@ The same files install three ways: as a Claude Code plugin marketplace, as a Git
 
 ## What the eval showed
 
+![Two Claude Code sessions on Haiku 5.5 review the same commit side by side. Without the kit, the review lists nine findings and none of them is the effect that copies one signal into another. With the kit, Claude Code runs as the kit's reviewer, loads the modern-angular skill, reads the review checklist and flags that effect (bug B2). The last frame is the results table: B2 found in 0 of 10 runs without the kit and 10 of 10 with it.](docs/demo/review-replay.gif)
+
+A replay of two real eval runs (kit v0.1.0, 2026-11-26), shortened and sped up; the tags are the grader's. To rebuild it from the bench transcripts: `node docs/demo/build-replay.mjs`, then `node docs/demo/record-gif.mjs` with Playwright ([details](docs/demo/record-gif.mjs)).
+
 Claude Code got the same Angular 22 tasks with and without the kit, on Haiku 5.5 and Opus 5.5. Hidden tests and a fixed answer key decide each run, not a model ([method and all results](https://github.com/Alessandro-Incantalupo/angular-agent-kit/blob/bench/bench/README.md#results-so-far)). The clearest effect is in code review: a commit with 5 planted Angular bugs and 3 general ones. With the kit's reviewer, both models found all 5 Angular bugs in every run. Two of them, out of 5 runs each:
 
 | Planted bug                                      | Haiku, no kit | Haiku, kit | Opus, no kit | Opus, kit |
