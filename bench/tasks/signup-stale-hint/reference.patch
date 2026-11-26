@@ -1,0 +1,27 @@
+diff --git a/apps/admin-dashboard/src/app/features/auth/sign-up/sign-up.component.ts b/apps/admin-dashboard/src/app/features/auth/sign-up/sign-up.component.ts
+index e7e004b..2db3a81 100644
+--- a/apps/admin-dashboard/src/app/features/auth/sign-up/sign-up.component.ts
++++ b/apps/admin-dashboard/src/app/features/auth/sign-up/sign-up.component.ts
+@@ -5,6 +5,7 @@ import {
+   inject,
+   signal,
+ } from '@angular/core';
++import { toSignal } from '@angular/core/rxjs-interop';
+ import {
+   NonNullableFormBuilder,
+   ReactiveFormsModule,
+@@ -36,8 +37,13 @@ export default class SignUpComponent {
+     confirmPassword: ['', [Validators.required]],
+   });
+ 
++  // form.value is not a signal: read the value through valueChanges so the hint follows every edit.
++  private readonly formValue = toSignal(this.form.valueChanges, {
++    initialValue: this.form.getRawValue(),
++  });
++
+   passwordsMatch = computed(
+-    () => this.form.value.password === this.form.value.confirmPassword
++    () => this.formValue().password === this.formValue().confirmPassword
+   );
+ 
+   register() {

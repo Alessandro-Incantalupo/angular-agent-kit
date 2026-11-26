@@ -1,1 +1,1 @@
-On the sign-up page the "passwords do not match" message stays after I correct the confirm field. Fix it.
+On the sign-up page the "Passwords do not match" message never shows, even when the two passwords are different. Fix it.

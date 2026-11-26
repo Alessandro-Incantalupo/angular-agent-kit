@@ -1,0 +1,67 @@
+diff --git a/apps/admin-dashboard/src/app/features/users/components/user-detail/user-detail.component.ts b/apps/admin-dashboard/src/app/features/users/components/user-detail/user-detail.component.ts
+new file mode 100644
+index 0000000..8c2d2e3
+--- /dev/null
++++ b/apps/admin-dashboard/src/app/features/users/components/user-detail/user-detail.component.ts
+@@ -0,0 +1,46 @@
++import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
++import { rxResource } from '@angular/core/rxjs-interop';
++import { UsersService } from '../../services/user.service';
++
++@Component({
++  selector: 'app-user-detail',
++  changeDetection: ChangeDetectionStrategy.OnPush,
++  template: `
++    @if (user.isLoading()) {
++      <p data-testid="user-detail-loading" class="text-color-muted-foreground text-sm">
++        Loading user…
++      </p>
++    } @else if (user.error()) {
++      <div data-testid="user-detail-error" role="alert" class="space-y-2">
++        <p class="text-sm text-red-500">The user could not be loaded.</p>
++        <button
++          type="button"
++          data-testid="user-detail-retry"
++          class="text-primary text-sm font-semibold"
++          (click)="user.reload()"
++        >
++          Try again
++        </button>
++      </div>
++    } @else if (user.hasValue()) {
++      <div class="space-y-1">
++        <p data-testid="user-detail-name" class="font-semibold">{{ user.value().name }}</p>
++        <p data-testid="user-detail-email" class="text-color-muted-foreground text-sm">
++          {{ user.value().email }}
++        </p>
++      </div>
++    }
++  `,
++})
++export class UserDetailComponent {
++  private readonly usersService = inject(UsersService);
++
++  readonly userId = input<string>();
++
++  // No id: params is undefined, the resource stays idle and sends nothing. A new id cancels the
++  // request for the old one, so a late answer never shows.
++  protected readonly user = rxResource({
++    params: () => this.userId() || undefined,
++    stream: ({ params: id }) => this.usersService.getUser(id),
++  });
++}
+diff --git a/apps/admin-dashboard/src/app/features/users/services/user.service.ts b/apps/admin-dashboard/src/app/features/users/services/user.service.ts
+index 6111624..10a793d 100644
+--- a/apps/admin-dashboard/src/app/features/users/services/user.service.ts
++++ b/apps/admin-dashboard/src/app/features/users/services/user.service.ts
+@@ -28,6 +28,10 @@ export class UsersService {
+     );
+   }
+ 
++  getUser(userId: string) {
++    return this.http.get<User>(`${this.usersUrl}/${userId}`);
++  }
++
+   addUser(user: User) {
+     return this.http.post<User>(this.usersUrl, user);
+   }

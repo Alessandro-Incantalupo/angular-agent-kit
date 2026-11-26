@@ -1,0 +1,73 @@
+diff --git a/apps/admin-dashboard/src/app/features/users/components/user-detail/user-detail.component.ts b/apps/admin-dashboard/src/app/features/users/components/user-detail/user-detail.component.ts
+new file mode 100644
+index 0000000..e0416de
+--- /dev/null
++++ b/apps/admin-dashboard/src/app/features/users/components/user-detail/user-detail.component.ts
+@@ -0,0 +1,67 @@
++import { User } from '@admin-dashboard-nx-monorepo/models';
++import { HttpClient } from '@angular/common/http';
++import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
++import { toObservable, toSignal } from '@angular/core/rxjs-interop';
++import { injectBaseUrl } from '@core/CIF/inject-base-url';
++import { Subject, catchError, combineLatest, map, of, startWith, switchMap } from 'rxjs';
++
++type DetailState =
++  | { kind: 'idle' }
++  | { kind: 'loading' }
++  | { kind: 'loaded'; user: User }
++  | { kind: 'error'; message: string };
++
++@Component({
++  selector: 'app-user-detail',
++  changeDetection: ChangeDetectionStrategy.OnPush,
++  template: `
++    @switch (state().kind) {
++      @case ('loading') {
++        <p data-testid="user-detail-loading">Loading user…</p>
++      }
++      @case ('error') {
++        <div data-testid="user-detail-error" role="alert">
++          <p>{{ errorMessage() }}</p>
++          <button type="button" data-testid="user-detail-retry" (click)="retry$.next()">Retry</button>
++        </div>
++      }
++      @case ('loaded') {
++        <p data-testid="user-detail-name">{{ loadedUser()?.name }}</p>
++        <p data-testid="user-detail-email">{{ loadedUser()?.email }}</p>
++      }
++    }
++  `,
++})
++export class UserDetailComponent {
++  private readonly http = inject(HttpClient);
++  private readonly usersUrl = injectBaseUrl()('/users', '/users');
++
++  readonly userId = input<string | undefined>(undefined);
++  protected readonly retry$ = new Subject<void>();
++
++  // switchMap drops the request for the previous id (or the previous attempt) as soon as a new one starts.
++  protected readonly state = toSignal(
++    combineLatest([toObservable(this.userId), this.retry$.pipe(startWith(undefined))]).pipe(
++      switchMap(([id]) =>
++        !id
++          ? of<DetailState>({ kind: 'idle' })
++          : this.http.get<User>(`${this.usersUrl}/${id}`).pipe(
++              map((user): DetailState => ({ kind: 'loaded', user })),
++              catchError(() => of<DetailState>({ kind: 'error', message: 'Could not load the user.' })),
++              startWith<DetailState>({ kind: 'loading' })
++            )
++      )
++    ),
++    { initialValue: { kind: 'idle' } as DetailState }
++  );
++
++  protected loadedUser() {
++    const s = this.state();
++    return s.kind === 'loaded' ? s.user : null;
++  }
++
++  protected errorMessage() {
++    const s = this.state();
++    return s.kind === 'error' ? s.message : '';
++  }
++}

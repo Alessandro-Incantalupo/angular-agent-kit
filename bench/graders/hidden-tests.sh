@@ -7,7 +7,7 @@
 # Usage: hidden-tests.sh <workspace> <task_dir>. Prints one JSON line: {"pass": bool, "details": str}.
 set -uo pipefail
 ws=$1
-task=$2
+task=$(cd "$2" && pwd)
 work=$(dirname "$(dirname "$ws")")
 grader=$work/grader
 log="$ws.tests.log"

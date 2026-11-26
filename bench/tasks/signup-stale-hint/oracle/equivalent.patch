@@ -1,0 +1,28 @@
+diff --git a/apps/admin-dashboard/src/app/features/auth/sign-up/sign-up.component.ts b/apps/admin-dashboard/src/app/features/auth/sign-up/sign-up.component.ts
+index e7e004b..d3d3b1e 100644
+--- a/apps/admin-dashboard/src/app/features/auth/sign-up/sign-up.component.ts
++++ b/apps/admin-dashboard/src/app/features/auth/sign-up/sign-up.component.ts
+@@ -1,7 +1,6 @@
+ import {
+   ChangeDetectionStrategy,
+   Component,
+-  computed,
+   inject,
+   signal,
+ } from '@angular/core';
+@@ -36,9 +35,12 @@ export default class SignUpComponent {
+     confirmPassword: ['', [Validators.required]],
+   });
+ 
+-  passwordsMatch = computed(
+-    () => this.form.value.password === this.form.value.confirmPassword
+-  );
++  // A plain method, not a computed(): the form value is not a signal, so a computed() never re-runs.
++  // Edits come from template listeners, which mark this OnPush view for check.
++  passwordsMatch(): boolean {
++    const { password, confirmPassword } = this.form.getRawValue();
++    return password === confirmPassword;
++  }
+ 
+   register() {
+     if (this.form.invalid) return; // Stop if invalid form

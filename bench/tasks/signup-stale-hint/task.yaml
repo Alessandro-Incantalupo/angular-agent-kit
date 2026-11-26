@@ -1,5 +1,5 @@
 id: signup-stale-hint
-summary: The sign-up page's "passwords do not match" hint never updates
+summary: The sign-up page's "Passwords do not match" hint never shows
 kind: bug fix, a real bug
 source: own code that predates the kit # dashboard at 7acf51a, apps/admin-dashboard/src/app/features/auth/sign-up/sign-up.component.ts
 start: base # bench/base/make.sh
@@ -11,3 +11,7 @@ checks: >
   Fail to pass: after the confirm field is touched, the hint shows on a mismatch and goes away once the
   passwords match. Pass to pass: submit stays disabled while the form is invalid; a valid submit navigates.
   Any fix that behaves right passes (toSignal on valueChanges, Signal Forms, markForCheck).
+known_limits: >
+  The spec finds the hint by its text (/passwords? (do not|don't) match/i), the inputs by their labels and the
+  submit button by its text "Sign up". A fix that rewrites that copy fails even if it behaves right.
+  Prompt fixed 2026-11-26: the first draft said the hint "stays after I correct the field"; on the start state it never shows.

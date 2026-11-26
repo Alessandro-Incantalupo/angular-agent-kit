@@ -28,8 +28,22 @@ j["targets"]["test"] = {
     },
 }
 p.write_text(json.dumps(j, indent=2) + "\n")
-# jsdom has no matchMedia; the toaster in the app shell calls it.
+# jsdom has no matchMedia; the toaster in the app shell calls it. Node 26's own localStorage global is
+# undefined without --localstorage-file and hides jsdom's; AuthStore reads it when its module loads.
 pathlib.Path("apps/admin-dashboard/src/grader-setup.ts").write_text("""\
+if (typeof globalThis.localStorage === 'undefined' || globalThis.localStorage === null) {
+  const data = new Map<string, string>();
+  const storage = {
+    get length() { return data.size; },
+    clear: () => data.clear(),
+    getItem: (k: string) => (data.has(k) ? data.get(k)! : null),
+    key: (i: number) => [...data.keys()][i] ?? null,
+    removeItem: (k: string) => void data.delete(k),
+    setItem: (k: string, v: string) => void data.set(k, String(v)),
+  };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+  Object.defineProperty(window, 'localStorage', { configurable: true, value: storage });
+}
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
   value: (query: string) => ({
