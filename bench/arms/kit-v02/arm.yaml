@@ -1,0 +1,5 @@
+id: kit-v02
+summary: the kit at v0.2 - adds the [formRoot] rule for Signal Forms and a reviewer pass for general bugs; both written after the A3/A4 failures, so A3/A4 can show only whether they behave as intended
+plugin: angular-agent-kit
+version: a2494ff # skills/ and agents/ identical to tag v0.2.0 (ebbfa8a, which only bumps the version strings); pinned before the tag existed
+setup: setup.sh <dir> <version> # git archive of that commit: .claude-plugin/plugin.json, skills/, agents/

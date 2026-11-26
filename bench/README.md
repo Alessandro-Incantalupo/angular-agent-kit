@@ -107,7 +107,18 @@ What it shows, with only 3 runs per cell:
 - **Passing all 8 is rare in every arm**, mostly because of B7: the `[innerHTML]` bug was found in 5 of 25 runs. Recall per bug says more than the pass count here.
 - **Decoys:** every decoy hit was a `modernize` note on D3 (the maintainer's ruling, above) or a remark about the CSV `data:` URL's length near D1. One D1 hit was the line "these hunks have no findings", which the grader read as a finding. All are labelled "other" in `labels.json`.
 
-**Kit v0.2 (in progress).** The rule for `[formRoot]` on Signal Forms, and a second pass in the reviewer for general bugs. Both were written after seeing these failures, so A3 and A4 can't show whether they work. That needs a task neither version was tuned on, such as OWASP Juice Shop's own migration to Signal Forms (a merged PR, with its own tests).
+**Kit v0.2.0 on A3 and A4 (2026-11-26, k = 5).** Same skills and agents as tag `v0.2.0` (pinned to `a2494ff`, before the tag existed). It adds a rule for `[formRoot]` on Signal Forms, and a second pass in the reviewer for general bugs. Both were written after seeing the failures above, so this checks that the fixes work as intended. It doesn't show that they generalise (`results/a3a4-v02/`, $4.21).
+
+|                                 | Haiku, v0.1.0 | Haiku, v0.2 | Opus, v0.1.0 | Opus, v0.2 |
+| ------------------------------- | ------------- | ----------- | ------------ | ---------- |
+| A4: general bugs found (recall) | 0.33          | **0.73**    | 0.73         | 0.73       |
+| A4: Angular bugs found (recall) | 1.00          | 1.00        | 1.00         | 1.00       |
+| A4: off-by-one found            | 1 of 5        | **5 of 5**  | 5 of 5       | 5 of 5     |
+| A4: passes (all 8 bugs)         | 0 of 5        | 1 of 5      | 1 of 5       | 1 of 5     |
+| A3: passes                      | 0 of 3        | 1 of 5      | 3 of 3       | 4 of 5     |
+
+- **The reviewer fix worked.** Haiku now keeps the general bugs (the off-by-one in 5 of 5 runs) and still finds every Angular one. Haiku passed A4 for the first time in any arm. `[innerHTML]` is still found in only 1 run of 5 on each model.
+- **The forms fix didn't reach Haiku.** In none of its 5 A3 runs did Haiku open the forms reference, and 4 of 5 failed on the missing `[formRoot]`. Its one pass came without reading the kit, like the Angular-skill arm's passes. Opus read the reference in 4 of 5 runs and bound `[formRoot]`. Its one failure came from running a build inside `node_modules`, which left stray files there; its own code passed all 8 tests. The rule being in the kit is not enough. It has to be where Haiku looks: in `SKILL.md` itself, or in a description that sends it there.
 
 ## Rerun it
 

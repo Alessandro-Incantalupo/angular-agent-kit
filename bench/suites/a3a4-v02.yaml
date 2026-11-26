@@ -1,0 +1,11 @@
+id: a3a4-v02
+question: Do the two v0.2 fixes do what they were written for - Haiku passes the Signal Forms migration, and the reviewer keeps the general bugs without losing the Angular ones?
+decision: compare with kit v0.1.0 and none at k = 5 (A4 in results/a4-k5) and k = 3 (A3 in results/a3a4-kit, a3a4-pilot); A3/A4 were seen when writing v0.2, so a gain here is a check of the fix, not proof that it generalises
+tasks: [signin-signal-forms, review-planted]
+arms: [kit-v02]
+models: [claude-haiku-5-5, claude-opus-5-5]
+agent: claude-code
+graders: { build: gate, hidden-tests: gate } # A3 and A4 override this in their task.yaml
+trials: 5
+seed: 13
+budget: { max_usd_per_trial: 3, timeout_min_per_trial: 15 }
