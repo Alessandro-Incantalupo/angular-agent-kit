@@ -1,0 +1,5 @@
+{
+  "name": "release-playbook-reviewer",
+  "version": "1.0.0",
+  "description": "The release playbook plus a read-only release-reviewer agent that the playbook calls before handing over."
+}

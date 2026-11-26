@@ -1,0 +1,5 @@
+id: release-playbook-reviewer
+summary: the release-playbook arm's skill, identical except one step before the hand-over that calls a read-only release-reviewer agent and loops on its findings (at most three calls)
+plugin: release-playbook-reviewer
+version: r1 # bump when this plugin/, review-step.md or ../release-playbook/plugin/skills changes
+setup: setup.sh <dir> <version> # the playbook's skill with review-step.md at the marker, plus agents/release-reviewer.md

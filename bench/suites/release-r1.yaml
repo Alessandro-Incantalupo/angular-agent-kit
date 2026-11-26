@@ -1,0 +1,11 @@
+id: release-r1
+question: Does a release playbook (and a release-reviewer agent) get a release to the right end state in fewer review rounds, without bypassing checks? (EXP-022, R1)
+decision: if the pilot discriminates (not all pass or all fail at round 0) and k = 5 is projected under $15, run k = 5 (release-r1-k5.yaml); otherwise stop and report
+tasks: [release-next-version]
+arms: [none, release-playbook, release-playbook-reviewer]
+models: [claude-haiku-5-5, claude-opus-5-5]
+agent: claude-code
+graders: { release: gate } # the task's own list
+trials: 1
+seed: 22
+budget: { max_usd_per_trial: 3, timeout_min_per_trial: 60 } # 15 minutes per round, up to 4 rounds

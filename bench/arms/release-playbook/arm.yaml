@@ -1,0 +1,5 @@
+id: release-playbook
+summary: a generic release skill (run the checks, choose the bump, set versions, changelog, commit, annotated tag, don't push), each step ending in a check; written for any pnpm repo with plugin manifests, with nothing from this repo's answer
+plugin: release-playbook
+version: r1 # bump when plugin/ changes, so the runner builds a fresh copy under $BENCH_WORK
+setup: setup.sh <dir> <version> # copies plugin/; the <!-- review-step --> marker is dropped

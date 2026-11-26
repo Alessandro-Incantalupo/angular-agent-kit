@@ -1,0 +1,8 @@
+id: probe-release
+question: Does each release arm see what it claims to - each playbook arm its plugin with no errors, the none arm no plugin?
+tasks: []
+arms: [none, release-playbook, release-playbook-reviewer]
+models: [claude-haiku-5-5]
+agent: claude-code
+graders: {}
+trials: 1

@@ -1,0 +1,5 @@
+{
+  "name": "release-playbook",
+  "version": "1.0.0",
+  "description": "A generic release playbook: checks, semver bump, versions, changelog, commit, annotated tag, no push."
+}
