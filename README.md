@@ -112,7 +112,7 @@ copilot plugin install angular-agent-kit@angular-agent-kit
 ### APM (Copilot, Claude Code, Cursor, Codex and more)
 
 ```sh
-apm install Alessandro-Incantalupo/angular-agent-kit#v0.2.0 --target copilot,claude
+apm install Alessandro-Incantalupo/angular-agent-kit#v0.3.0 --target copilot,claude
 ```
 
 APM records the commit and a hash of every file in `apm.lock.yaml`. Leave out `--target` to use the harnesses APM detects in your project.
