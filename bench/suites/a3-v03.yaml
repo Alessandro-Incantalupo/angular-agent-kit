@@ -1,0 +1,11 @@
+id: a3-v03
+question: Does the [formRoot] rule reach Haiku when it sits in the skill description and core rules instead of only in references/forms.md?
+decision: compare with kit v0.2 on A3 at k = 5 (results/a3a4-v02, Haiku 1/5, Opus 4/5); A3 was seen when writing the fix, so a gain checks the fix, not that it generalises
+tasks: [signin-signal-forms]
+arms: [kit-v03]
+models: [claude-haiku-5-5, claude-opus-5-5]
+agent: claude-code
+graders: { build: gate, hidden-tests: gate } # A3 overrides this in its task.yaml
+trials: 5
+seed: 13
+budget: { max_usd_per_trial: 3, timeout_min_per_trial: 15 }

@@ -1,0 +1,5 @@
+id: kit-v03
+summary: the kit at v0.3 (branch v0.3, untagged) - v0.2 plus the [formRoot] rule in modern-angular's description and core rules, where a session sees it without opening forms.md; written after the v0.2 A3 runs, so A3 shows only whether it reaches Haiku
+plugin: angular-agent-kit
+version: fa979ee # v0.2.0 + one commit on SKILL.md; plugin.json still says 0.2.0
+setup: setup.sh <dir> <version> # git archive of that commit: .claude-plugin/plugin.json, skills/, agents/
