@@ -13,10 +13,10 @@ grader=$work/grader
 log="$ws.tests.log"
 export MISE_TRUSTED_CONFIG_PATHS=$work NX_DAEMON=false NX_NO_CLOUD=true NX_TUI=false CI=true
 here=$(cd "$(dirname "$0")" && pwd)
-[ -d "$grader" ] || "$here/make-grader-ws.sh" "$work/base" "$grader" > /dev/null || { echo '{"pass": false, "details": "grader workspace could not be built"}'; exit 0; }
-
+# One grader workspace for every trial: the lock makes parallel trials (--workers) take turns, from the build onwards
 exec 9> "$work/grader.lock"
 flock 9
+[ -d "$grader" ] || "$here/make-grader-ws.sh" "$work/base" "$grader" > /dev/null || { echo '{"pass": false, "details": "grader workspace could not be built"}'; exit 0; }
 cd "$grader"
 git checkout -q -- . && git clean -fdq
 for d in apps/admin-dashboard/src libs; do

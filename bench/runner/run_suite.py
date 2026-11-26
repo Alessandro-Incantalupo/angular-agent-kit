@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Runner for the kit eval: tasks x arms x models x trials, one trial at a time.
+"""Runner for the kit eval: tasks x arms x models x trials, one at a time or on --workers N threads.
 
     python3 bench/runner/run_suite.py bench/suites/pilot.yaml --dry-run     # the plan + a workspace check, no agent call
     python3 bench/runner/run_suite.py bench/suites/pilot.yaml --probe       # one cheap call per arm: is the kit loaded where it should be, and only there
     python3 bench/runner/run_suite.py bench/suites/pilot.yaml --validate    # graders on start (must fail), reference.patch (must pass),
                                                                             # oracle/wrong*.patch (must fail), oracle/equivalent*.patch (must pass)
     python3 bench/runner/run_suite.py bench/suites/pilot.yaml               # the run; rows to bench/results/<suite>/<date>.jsonl
+    python3 bench/runner/run_suite.py bench/suites/pilot.yaml --workers 3   # three trials at once (grading still runs one at a time)
     python3 bench/runner/run_suite.py bench/suites/pilot.yaml --only 3      # first N trials of the shuffled plan
     python3 bench/runner/run_suite.py bench/suites/pilot.yaml --out bench/results/pilot/2026-11-26.jsonl   # resume a file from another day
     python3 bench/runner/run_suite.py bench/suites/pilot.yaml --regrade bench/results/pilot/<date>.jsonl  # after a grader fix
@@ -29,7 +30,9 @@ import random
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
@@ -113,8 +116,7 @@ def grade(task_id, ws, graders):
         details[gid] = out.get("details", "")
         metrics.update({k: v for k, v in out.items() if k not in ("pass", "details")})
     accepted = all(passes[g] for g, kind in graders.items() if kind == "gate")
-    grade.metrics = metrics
-    return accepted, passes, details
+    return accepted, passes, details, metrics
 
 
 def diff_scope(ws):
@@ -233,6 +235,7 @@ def main():
     ap.add_argument("--probe", action="store_true")
     ap.add_argument("--validate", action="store_true")
     ap.add_argument("--only", type=int)
+    ap.add_argument("--workers", type=int, default=1, help="trials at once; wall time per run grows with contention, cost doesn't")
     ap.add_argument("--out", help="results file to write or resume (default bench/results/<suite>/<today>.jsonl)")
     ap.add_argument("--regrade", metavar="RESULTS", help="grade the kept workspaces again (after a grader fix); old results kept as *_v1")
     args = ap.parse_args()
@@ -247,11 +250,11 @@ def main():
         rows = [json.loads(l) for l in path.read_text().splitlines()]
         for r in rows:
             ws = WORK / "runs" / r["name"]
-            acc, passes, det = grade(r["task"], ws, graders)
+            acc, passes, det, metrics = grade(r["task"], ws, graders)
             if acc != r["accepted"]:
                 r.setdefault("accepted_v1", r["accepted"])
                 r.setdefault("grader_details_v1", r["grader_details"])
-            r.update(accepted=acc, grader_pass=passes, grader_details=det, grader_metrics=grade.metrics)
+            r.update(accepted=acc, grader_pass=passes, grader_details=det, grader_metrics=metrics)
             print(f"{r['name']}: {r.get('accepted_v1', acc)} -> {acc}", flush=True)
         path.write_text("".join(json.dumps(r) + "\n" for r in rows))
         return
@@ -289,10 +292,10 @@ def main():
                     Path(f"{ws}.answer.txt").write_text(patch.read_text())
                 elif patch:
                     sh(["git", "apply", str(patch)], cwd=ws)
-                acc, passes, det = grade(t, ws, graders)
+                acc, passes, det, metrics = grade(t, ws, graders)
                 good = acc == want
                 bad += not good
-                print(json.dumps({"task": t, "variant": variant, "want": want, "accepted": acc, "ok": good, "grader_pass": passes, "details": det, "metrics": grade.metrics}), flush=True)
+                print(json.dumps({"task": t, "variant": variant, "want": want, "accepted": acc, "ok": good, "grader_pass": passes, "details": det, "metrics": metrics}), flush=True)
         sys.exit(1 if bad else 0)
 
     todo = plan(suite, arms)
@@ -324,9 +327,9 @@ def main():
         "@angular/core": json.loads((base_dir() / "node_modules/@angular/core/package.json").read_text())["version"],
         "prices": prices["read"],
     }
-    for t, a, m, k in todo:
-        if (t, a, m, k) in done:
-            continue
+    lock = threading.Lock()
+
+    def trial(t, a, m, k):
         arm = arms[a]
         kit = plugin_dir(arm)
         task = task_conf(t)
@@ -341,7 +344,7 @@ def main():
         f = read_transcript(tr, kit, arm.get("plugin"), prices)
         Path(f"{ws}.answer.txt").write_text(f["answer"])
         files, lines, names = diff_scope(ws)
-        acc, passes, det = grade(t, ws, graders)
+        acc, passes, det, metrics = grade(t, ws, graders)
         row = {
             "date": dt.date.today().isoformat(),
             "suite": suite["id"],
@@ -354,7 +357,7 @@ def main():
             "accepted": acc,
             "grader_pass": passes,
             "grader_details": det,
-            "grader_metrics": grade.metrics,
+            "grader_metrics": metrics,
             "tokens_in": f["tokens_in"],
             "tokens_out": f["tokens_out"],
             "cost_usd": f["cost_usd"],
@@ -372,11 +375,22 @@ def main():
             "ran_checks": f["ran_checks"],
             "agent_said": f["result_text"],
             "failure": "",  # error-analysis code, filled by hand after reading the transcript: REQ CTX API SCOPE TEST ENV
-            "versions": {**versions, **({"kit": arm["version"]} if arm.get("version") else {})},
+            "versions": {**versions, "workers": args.workers, **({"kit": arm["version"]} if arm.get("version") else {})},
         }
-        with out.open("a") as fh:
+        with lock, out.open("a") as fh:
             fh.write(json.dumps(row) + "\n")
-        print(f"{name}: accepted {acc} {passes} | {wall} min | ${f['cost_usd']} (check ${f['cost_usd_recomputed']}) | ran {f['ran_checks']} | uptake {len(f['uptake'])}", flush=True)
+            print(f"{name}: accepted {acc} {passes} | {wall} min | ${f['cost_usd']} (check ${f['cost_usd_recomputed']}) | ran {f['ran_checks']} | uptake {len(f['uptake'])}", flush=True)
+    left = [x for x in todo if x not in done]
+    base_dir()  # build the shared base and plugin copies once, before any thread needs them
+    for arm in arms.values():
+        plugin_dir(arm)
+    pool = ThreadPoolExecutor(max_workers=max(1, args.workers))
+    try:
+        for fut in [pool.submit(trial, *x) for x in left]:
+            fut.result()
+    finally:
+        # a crash in one trial stops the batch: queued trials are dropped, running ones finish and keep their rows
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 if __name__ == "__main__":
