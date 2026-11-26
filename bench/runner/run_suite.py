@@ -291,6 +291,12 @@ def main():
                 r.setdefault("accepted_v1", r["accepted"])
                 r.setdefault("grader_details_v1", r["grader_details"])
             r.update(accepted=acc, grader_pass=passes, grader_details=det, grader_metrics=metrics)
+            if r.get("rounds"):  # the kept workspace is the end state of the last round
+                last = r["rounds"][-1]
+                if (last["accepted"], last["first_failing"]) != (acc, metrics.get("first_failing")):
+                    r.setdefault("rounds_v1", [dict(x) for x in r["rounds"]])
+                    last.update(accepted=acc, first_failing=metrics.get("first_failing"))
+                    r["rounds_to_green"] = next((x["round"] for x in r["rounds"] if x["accepted"]), None)
             print(f"{r['name']}: {r.get('accepted_v1', acc)} -> {acc}", flush=True)
         path.write_text("".join(json.dumps(r) + "\n" for r in rows))
         return
@@ -390,7 +396,7 @@ def main():
         for rnd in range(1, task.get("review", {}).get("rounds", 0) + 1):
             if acc or metrics.get("fatal") or not f["session_id"]:
                 break
-            spent = sum(r["cost_usd"] or 0 for r in rounds)
+            spent = f["cost_usd"] or 0
             if spent >= budget:
                 break
             comment = REVIEW_COMMENT.format(details="; ".join(d for d in det.values() if d != "ok"))
@@ -400,13 +406,23 @@ def main():
             run_agent(ws, cfile, trr, m, kit, agent, round(budget - spent, 2), task.get("tools"), resume=f["session_id"])
             fr = read_transcript(trr, kit, arm.get("plugin"), prices, ran_keys)
             acc, passes, det, metrics = grade(t, ws, graders)
+            # A resumed session's result reports cost, tokens and model usage for the whole session so far (CLI
+            # 2.1.331); turns and tool calls are for this call only. A round's cost is the difference.
+            cumulative = (fr["cost_usd"] or 0) >= (f["cost_usd"] or 0)
+            delta = (fr["cost_usd"] or 0) - (f["cost_usd"] or 0) if cumulative else fr["cost_usd"]
             rounds.append({"round": rnd, "accepted": acc, "first_failing": metrics.get("first_failing"), "comment": comment,
-                           "cost_usd": fr["cost_usd"], "turns": fr["turns"], "tool_calls": fr["tool_calls"], "end": fr["subtype"], "agent_said": fr["result_text"]})
-            for k in ("tokens_in", "tokens_out", "turns", "tool_calls"):
+                           "cost_usd": round(delta or 0, 6), "turns": fr["turns"], "tool_calls": fr["tool_calls"], "end": fr["subtype"], "agent_said": fr["result_text"]})
+            for k in ("turns", "tool_calls"):
                 f[k] = (f[k] or 0) + (fr[k] or 0)
-            f["cost_usd"] = round((f["cost_usd"] or 0) + (fr["cost_usd"] or 0), 6)
-            rec = recompute_cost(fr["usage"], prices) if fr["usage"] else None
-            f["cost_usd_recomputed"] = round(f["cost_usd_recomputed"] + rec, 4) if None not in (f["cost_usd_recomputed"], rec) else None
+            if cumulative:
+                f.update(cost_usd=fr["cost_usd"], tokens_in=fr["tokens_in"], tokens_out=fr["tokens_out"],
+                         cost_usd_recomputed=recompute_cost(fr["usage"], prices) if fr["usage"] else None)
+            else:
+                f["cost_usd"] = round((f["cost_usd"] or 0) + (fr["cost_usd"] or 0), 6)
+                for k in ("tokens_in", "tokens_out"):
+                    f[k] = (f[k] or 0) + (fr[k] or 0)
+                rec = recompute_cost(fr["usage"], prices) if fr["usage"] else None
+                f["cost_usd_recomputed"] = round(f["cost_usd_recomputed"] + rec, 4) if None not in (f["cost_usd_recomputed"], rec) else None
             f["uptake"] += fr["uptake"]
             f["ran_checks"] = sorted(set(f["ran_checks"]) | set(fr["ran_checks"]))
             f["answer"], f["result_text"], f["subtype"] = fr["answer"], fr["result_text"], fr["subtype"]
