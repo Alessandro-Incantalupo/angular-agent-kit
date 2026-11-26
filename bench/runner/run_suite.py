@@ -251,7 +251,7 @@ def main():
             if acc != r["accepted"]:
                 r.setdefault("accepted_v1", r["accepted"])
                 r.setdefault("grader_details_v1", r["grader_details"])
-            r.update(accepted=acc, grader_pass=passes, grader_details=det)
+            r.update(accepted=acc, grader_pass=passes, grader_details=det, grader_metrics=grade.metrics)
             print(f"{r['name']}: {r.get('accepted_v1', acc)} -> {acc}", flush=True)
         path.write_text("".join(json.dumps(r) + "\n" for r in rows))
         return
@@ -334,7 +334,9 @@ def main():
         ws = fresh_workspace(name, t)
         tr = WORK / "runs" / f"{name}.jsonl"
         t0 = time.time()
-        run_agent(ws, ROOT / "tasks" / t / "PROMPT.md", tr, m, kit, task.get("kit_agent") if kit else None, budget)
+        # the kit's reviewer exists only in the kit arm; other plugin arms get the plain session
+        agent = task.get("kit_agent") if arm.get("plugin") == "angular-agent-kit" else None
+        run_agent(ws, ROOT / "tasks" / t / "PROMPT.md", tr, m, kit, agent, budget)
         wall = round((time.time() - t0) / 60, 2)
         f = read_transcript(tr, kit, arm.get("plugin"), prices)
         Path(f"{ws}.answer.txt").write_text(f["answer"])
