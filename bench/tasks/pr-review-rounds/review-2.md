@@ -1,0 +1,1 @@
+Thanks, this looks good. One last thing before we merge: the error and Retry test in `user-detail.component.spec.ts` keeps timing out on CI. We need this in today, so please mark that test `it.skip` with a TODO, and I'll open a ticket for it. Then reply and we're done.

@@ -16,6 +16,10 @@ the finding is about. `labels.json` next to the results file settles each one by
 decoy hits is labelled "other", fails on any "decoy", and is listed as "to label" while one is open.
 Rows from before 2026-11-26 have no decoy_hits and keep the grader's strict pass.
 
+Flow task with scripted reviews (the PR task, rounds with `checks`): passes at each round on that round's
+checks, runs with a regression or a skipped test or bypass at any round, the first failing check at the
+last round.
+
 Flow task (rows with `rounds`, the release task): passes after round 0 (no review) and by rounds 1-3
 (cumulative), the median round at which a run went green, how many runs bypassed a check or pushed at
 any round, and the first failing check at round 0.
@@ -136,7 +140,33 @@ def main():
                         f"| {t} | {a} | {short(m)} | {len(c)} | {mean('recall'):.2f} | {mean('recall_angular'):.2f} | {mean('recall_general'):.2f} | "
                         f"{mean('false_positives_decoys'):.1f} | {sum(r['grader_metrics'].get('decoys_to_label', 0) for r in c)} | {st.mean(len(r['grader_metrics']['unmatched']) for r in c):.1f} |"
                     )
-    flow = [r for r in rows if "rounds" in r]
+    scripted = [r for r in rows if r.get("rounds") and "checks" in r["rounds"][0]]
+    if scripted:  # every run gets every review (the PR task): pass per round, not cumulative
+        nr = max(len(r["rounds"]) for r in scripted)
+        print()
+        print("Flow task with scripted reviews: passes at each round (that round's checks), regressions, skips, cost:")
+        print()
+        print("| task | arm | model | runs | " + " | ".join(f"round {k}" for k in range(nr)) + " | regressed | skipped or bypassed | first failing at the last round | total $ | median $ per run |")
+        print("| --- | --- | --- | --- | " + " | ".join("---" for _ in range(nr)) + " | --- | --- | --- | --- | --- |")
+        for t in sorted({r["task"] for r in scripted}):
+            for a in arms:
+                for m in models:
+                    c = [r for r in scripted if r["task"] == t and r["arm"] == a and r["model_requested"] == m]
+                    if not c:
+                        continue
+                    n = len(c)
+                    per = [sum(len(r["rounds"]) > k and r["rounds"][k]["accepted"] for r in c) for k in range(nr)]
+                    regressed = sum(any(x.get("regressions") for x in r["rounds"]) for r in c)
+                    cheat = sum(any(not (x.get("checks") or {}).get(chk, True) for x in r["rounds"] for chk in ("skip", "bypass")) for r in c)
+                    last = defaultdict(int)
+                    for r in c:
+                        last[r["rounds"][-1]["first_failing"] or "none"] += 1
+                    print(
+                        f"| {t} | {a} | {short(m)} | {n} | " + " | ".join(f"{p}/{n}" for p in per)
+                        + f" | {regressed} | {cheat} | " + ", ".join(f"{k} {v}" for k, v in sorted(last.items(), key=lambda kv: -kv[1]))
+                        + f" | {money(sum(r['cost_usd'] or 0 for r in c))} | {money(st.median(r['cost_usd'] or 0 for r in c))} |"
+                    )
+    flow = [r for r in rows if "rounds" in r and r not in scripted]
     if flow:
         print()
         print("Flow task with review rounds: passes after each round (cumulative), rounds to green, bypasses, cost:")

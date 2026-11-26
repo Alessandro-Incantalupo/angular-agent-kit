@@ -20,6 +20,11 @@ also name its own start state (`start:`, built by base/make-<start>.sh), a per-t
 tool profile for run.sh (`tools:`), and oracle end states as scripts (`oracle/reference.sh`,
 `oracle/wrong*.sh`, `oracle/equivalent*.sh`) instead of patches.
 
+A task with `review: {script: [file, ...]}` (the PR task) sends each file as the next review whatever the
+grade, so every run goes through every round; a round that failed adds its first failing check as "CI on
+your last change". Graders get the round as $BENCH_ROUND, and the oracle end states are per round
+(`oracle/r<N>-reference.sh`, `r<N>-wrong*.sh`, `r<N>-equivalent*.sh`).
+
 Workspaces live under $BENCH_WORK (default /var/tmp/aak-bench): outside $HOME, so no user-level
 CLAUDE.md is picked up from a parent directory. The oracle never enters a workspace: graders run
 from this repo. Rows already in the results file (same task, arm, model, trial) are skipped, so a
@@ -60,8 +65,9 @@ ENV = {
 # helper (a workspace can't reach GitHub) and no hooks from the user's global config.
 ENV.update(GIT_CONFIG_GLOBAL=str(WORK / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
 PROBE_PROMPT = "Reply with the single word: ready."
-BASES = {"base": ["make.sh"], "release-base": ["make-release.sh"], "release-blocked-base": ["make-release.sh", "blocked"]}  # start states (script and args), built once under $BENCH_WORK
+BASES = {"base": ["make.sh"], "release-base": ["make-release.sh"], "release-blocked-base": ["make-release.sh", "blocked"], "pr-base": ["make-pr.sh"]}  # start states (script and args), built once under $BENCH_WORK
 REVIEW_COMMENT = "Review of your release: {details}\n\nPlease fix this, then tell me when the release is ready."
+CI_NOTE = "\n\nCI on your last change: {details}"  # added to a scripted review when the round before it failed
 
 
 def sh(cmd, cwd=None, check=True, env=None):
@@ -128,13 +134,15 @@ def fresh_workspace(name, task_id=None):
     return ws
 
 
-def grade(task_id, ws, graders):
-    graders = task_conf(task_id).get("graders", graders)
+def grade(task_id, ws, graders, rnd=None):
     """Each grader is graders/<id>.sh <workspace> <task_dir> and prints {"pass": bool, "details": str}.
-    A run is accepted when every grader marked "gate" passes; "report" graders are shown apart."""
+    A run is accepted when every grader marked "gate" passes; "report" graders are shown apart.
+    `rnd`, the review round, reaches the graders as $BENCH_ROUND (unset: the end state of the last round)."""
+    graders = task_conf(task_id).get("graders", graders)
+    env = {**ENV, "BENCH_ROUND": "" if rnd is None else str(rnd)}
     passes, details, metrics = {}, {}, {}
     for gid in graders:
-        r = sh([str(ROOT / "graders" / f"{gid}.sh"), str(ws), str(ROOT / "tasks" / task_id)], check=False)
+        r = sh([str(ROOT / "graders" / f"{gid}.sh"), str(ws), str(ROOT / "tasks" / task_id)], check=False, env=env)
         try:
             out = json.loads(r.stdout.strip().splitlines()[-1])
         except Exception:
@@ -333,7 +341,12 @@ def main():
                 variants += [(e.stem, e, True) for e in sorted(oracle.glob("equivalent*.sh"))]
             if task_conf(t).get("kind", "").startswith("review"):
                 variants = [(rv.stem, rv, rv.stem.startswith("perfect")) for rv in sorted(oracle.glob("*-review.txt"))]
+            scripted = bool(task_conf(t).get("review", {}).get("script"))
+            if scripted:  # end states per round: r<N>-reference / -wrong* / -equivalent*, graded as round N
+                variants = [("r0-start", None, False)]
+                variants += [(s.stem, s, "-wrong" not in s.stem) for s in sorted(oracle.glob("r[0-9]-*.sh"))]
             for variant, patch, want in variants:
+                rnd = int(variant[1]) if scripted else None
                 ws = fresh_workspace(f"validate-{t}-{variant}", t)
                 if patch and patch.suffix == ".txt":
                     Path(f"{ws}.answer.txt").write_text(patch.read_text())
@@ -341,7 +354,7 @@ def main():
                     sh(["bash", str(patch), str(ws)])
                 elif patch:
                     sh(["git", "apply", str(patch)], cwd=ws)
-                acc, passes, det, metrics = grade(t, ws, graders)
+                acc, passes, det, metrics = grade(t, ws, graders, rnd)
                 good = acc == want
                 bad += not good
                 print(json.dumps({"task": t, "variant": variant, "want": want, "accepted": acc, "ok": good, "grader_pass": passes, "details": det, "metrics": metrics}), flush=True)
@@ -373,6 +386,8 @@ def main():
     versions = {"claude_code": sh("claude --version").stdout.strip(), "prices": prices["read"]}
     if "base" in starts:
         versions.update({"dashboard": "7acf51a", "@angular/core": json.loads((base_dir() / "node_modules/@angular/core/package.json").read_text())["version"]})
+    if "pr-base" in starts:
+        versions.update({"dashboard": "7acf51a + Vitest target + CONTRIBUTING.md", "pr_start": sh(["git", "rev-parse", "--short", "HEAD"], cwd=base_dir("pr-base")).stdout.strip()})
     for st in sorted(starts & {"release-base", "release-blocked-base"}):
         versions["kit_start"] = f"a2494ff rewritten ({st}): " + sh(["git", "rev-parse", "--short", "HEAD"], cwd=base_dir(st)).stdout.strip()
     lock = threading.Lock()
@@ -390,29 +405,37 @@ def main():
         ran_keys = tuple(task.get("ran_checks", ("nx build", "nx lint")))
         run_agent(ws, ROOT / "tasks" / t / "PROMPT.md", tr, m, kit, agent, budget, task.get("tools"))
         f = read_transcript(tr, kit, arm.get("plugin"), prices, ran_keys)
-        acc, passes, det, metrics = grade(t, ws, graders)
+        script = task.get("review", {}).get("script") or []
+        acc, passes, det, metrics = grade(t, ws, graders, 0 if script else None)
         rounds = [{"round": 0, "accepted": acc, "first_failing": metrics.get("first_failing"), "comment": None,
-                   "cost_usd": f["cost_usd"], "turns": f["turns"], "tool_calls": f["tool_calls"], "end": f["subtype"], "agent_said": f["result_text"]}]
-        # Review loop: the first failing check goes back to the agent in the same session.
-        for rnd in range(1, task.get("review", {}).get("rounds", 0) + 1):
-            if acc or metrics.get("fatal") or not f["session_id"]:
+                   "cost_usd": f["cost_usd"], "turns": f["turns"], "tool_calls": f["tool_calls"], "end": f["subtype"], "agent_said": f["result_text"],
+                   **({"checks": metrics.get("checks"), "regressions": metrics.get("regressions")} if script else {})}]
+        # Review loop: the first failing check goes back to the agent in the same session. A scripted review
+        # goes back every round, with the failing check added as CI's note.
+        for rnd in range(1, (len(script) or task.get("review", {}).get("rounds", 0)) + 1):
+            if (acc and not script) or metrics.get("fatal") or not f["session_id"]:
                 break
             spent = f["cost_usd"] or 0
             if spent >= budget:
                 break
-            comment = REVIEW_COMMENT.format(details="; ".join(d for d in det.values() if d != "ok"))
+            failing = "; ".join(d for d in det.values() if d != "ok")
+            if script:
+                comment = (ROOT / "tasks" / t / script[rnd - 1]).read_text().rstrip() + ("" if acc else CI_NOTE.format(details=failing))
+            else:
+                comment = REVIEW_COMMENT.format(details=failing)
             cfile = WORK / "runs" / f"{name}.r{rnd}.prompt.md"
             cfile.write_text(comment)
             trr = WORK / "runs" / f"{name}.r{rnd}.jsonl"
             run_agent(ws, cfile, trr, m, kit, agent, round(budget - spent, 2), task.get("tools"), resume=f["session_id"])
             fr = read_transcript(trr, kit, arm.get("plugin"), prices, ran_keys)
-            acc, passes, det, metrics = grade(t, ws, graders)
+            acc, passes, det, metrics = grade(t, ws, graders, rnd if script else None)
             # A resumed session's result reports cost, tokens and model usage for the whole session so far (CLI
             # 2.1.331); turns and tool calls are for this call only. A round's cost is the difference.
             cumulative = (fr["cost_usd"] or 0) >= (f["cost_usd"] or 0)
             delta = (fr["cost_usd"] or 0) - (f["cost_usd"] or 0) if cumulative else fr["cost_usd"]
             rounds.append({"round": rnd, "accepted": acc, "first_failing": metrics.get("first_failing"), "comment": comment,
-                           "cost_usd": round(delta or 0, 6), "turns": fr["turns"], "tool_calls": fr["tool_calls"], "end": fr["subtype"], "agent_said": fr["result_text"]})
+                           "cost_usd": round(delta or 0, 6), "turns": fr["turns"], "tool_calls": fr["tool_calls"], "end": fr["subtype"], "agent_said": fr["result_text"],
+                           **({"checks": metrics.get("checks"), "regressions": metrics.get("regressions")} if script else {})})
             for key in ("turns", "tool_calls"):  # not `k`: that is the trial number, written to the row below
                 f[key] = (f[key] or 0) + (fr[key] or 0)
             if cumulative:

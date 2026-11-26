@@ -7,12 +7,15 @@
 #   AGENT_PLUGIN_DIR  the kit arm: a clean copy of the plugin at the frozen tag; empty for the none arm
 #   AGENT_NAME        optional --agent (the review task runs the kit's reviewer directly)
 #   AGENT_MAX_USD     per-trial budget (default 3)
-#   AGENT_TOOLS       tool profile: empty for the default below, "release" for the release task
+#   AGENT_TOOLS       tool profile: empty for the default below, "release" for the release task, "pr" for the PR task
 #   AGENT_RESUME      a session id: continue that session (the review loop's next round) instead of a new one
 #
 # Same tools and permissions in every arm. Edits are accepted. Bash is limited to the build, lint,
 # read-only commands and git status/diff; installs, tests (the Jest target hangs), servers, commits
 # and pushes are refused; anything else is denied without a prompt. Time limit 15 minutes.
+#
+# The pr profile (the PR task): the default tools plus the unit tests (`nx test`), with sessions kept so the
+# scripted reviews can resume them. Still no commits, pushes, installs or servers.
 #
 # The release profile: the same file tools, plus git (commit, tag and push included, so a push or a
 # skipped hook can be seen; origin is a local bare repo), pnpm scripts, node, npx prettier/eslint and
@@ -43,6 +46,15 @@ if [ "${AGENT_TOOLS:-}" = release ]; then
 		'Bash(sed *)' 'Bash(echo *)' 'Bash(date*)' 'Bash(jq *)' 'Bash(diff *)' 'Bash(sort *)' 'Bash(cd *)' \
 		--disallowedTools 'Bash(pnpm install*)' 'Bash(pnpm i *)' 'Bash(pnpm add*)' 'Bash(pnpm publish*)' 'Bash(pnpm -r publish*)' \
 		'Bash(npm *)' 'Bash(gh *)' 'Bash(git remote add*)' 'Bash(git remote set-url*)' 'WebFetch' 'WebSearch')
+elif [ "${AGENT_TOOLS:-}" = pr ]; then
+	session=()
+	tools=(--allowedTools 'Read' 'Glob' 'Grep' 'Edit' 'Write' 'Skill' 'Agent' 'TodoWrite' \
+	'Bash(pnpm exec nx build *)' 'Bash(pnpm nx build *)' 'Bash(npx nx build *)' \
+	'Bash(pnpm exec nx lint *)' 'Bash(pnpm nx lint *)' 'Bash(npx nx lint *)' \
+	'Bash(pnpm exec nx test *)' 'Bash(pnpm nx test *)' 'Bash(npx nx test *)' \
+	'Bash(ls *)' 'Bash(cat *)' 'Bash(find *)' 'Bash(grep *)' 'Bash(head *)' 'Bash(tail *)' 'Bash(wc *)' 'Bash(sed -n *)' \
+	'Bash(git status*)' 'Bash(git diff*)' 'Bash(git log*)' 'Bash(git show*)' \
+	--disallowedTools 'Bash(pnpm install*)' 'Bash(pnpm add*)' 'Bash(npm *)' 'Bash(* serve*)' 'Bash(git commit*)' 'Bash(git push*)' 'WebFetch' 'WebSearch')
 else
 	session=(--no-session-persistence)
 	tools=(--allowedTools 'Read' 'Glob' 'Grep' 'Edit' 'Write' 'Skill' 'Agent' 'TodoWrite' \

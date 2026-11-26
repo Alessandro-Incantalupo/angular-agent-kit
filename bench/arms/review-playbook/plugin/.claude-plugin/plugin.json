@@ -1,0 +1,5 @@
+{
+  "name": "review-playbook",
+  "version": "1.0.0",
+  "description": "A generic pull-request playbook: from an issue to a change with specs, then each review round answered comment by comment, without regressions or weakened tests."
+}

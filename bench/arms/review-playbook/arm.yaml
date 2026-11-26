@@ -1,0 +1,5 @@
+id: review-playbook
+summary: a generic pull-request skill (house rules first, specs with the change, the full suite after every round, each review comment done or pushed back on with a reason, never skip or weaken a test); written for any repo, with nothing from this task's answer
+plugin: review-playbook
+version: r2 # bump when plugin/ changes, so the runner builds a fresh copy under $BENCH_WORK
+setup: setup.sh <dir> <version> # copies plugin/
