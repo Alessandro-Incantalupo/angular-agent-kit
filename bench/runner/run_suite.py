@@ -131,7 +131,9 @@ def recompute_cost(model_usage, prices):
             return None
         total += (
             u.get("inputTokens", 0) * p["input"]
-            + u.get("cacheCreationInputTokens", 0) * p["cache_write"]
+            + u.get("cacheCreationEphemeral5mInputTokens", 0) * p["cache_write"]
+            + u.get("cacheCreationEphemeral1hInputTokens", 0) * p["cache_write_1h"]
+            + (u.get("cacheCreationInputTokens", 0) - u.get("cacheCreationEphemeral5mInputTokens", 0) - u.get("cacheCreationEphemeral1hInputTokens", 0)) * p["cache_write"]
             + u.get("cacheReadInputTokens", 0) * p["cache_read"]
             + u.get("outputTokens", 0) * p["output"]
         ) / 1e6

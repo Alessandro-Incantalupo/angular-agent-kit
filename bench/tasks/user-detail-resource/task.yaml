@@ -11,3 +11,8 @@ checks: >
   One test per criterion, with HttpTestingController: no request without an id; loading text; data shown;
   a failed request shows the error and Retry loads again; after the id changes, a late answer for the old
   id never shows. Any implementation that behaves right passes (resource, httpResource, RxJS, plain signals).
+prompt_history: >
+  2026-11-26: the first prompt didn't give the answer's shape. The API has no GET /users/:id yet and its list
+  endpoint wraps results in data, so a run that read response.data was a fair reading (pilot, Haiku trial 1,
+  coded REQ). The prompt now says the answer is the bare User; the six runs on the first prompt are kept in
+  results/pilot/2026-11-26.prompt-v1.jsonl.
