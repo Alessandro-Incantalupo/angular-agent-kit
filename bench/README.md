@@ -131,6 +131,51 @@ What it shows, with only 3 runs per cell:
 - One run shows Haiku crediting the rule to the wrong place: it said the repo's other form "shows" `[formRoot]`, which it doesn't.
 - Same limits as v0.2: the rule was written after seeing A3 fail, and A3 is one task with 5 runs per cell. This shows the fix works where it was aimed, not that it generalises.
 
+## R1, release flow
+
+The tasks above measure knowledge. R1 measures a flow: a manual job of several steps with review rounds, done by an agent. The question is whether a release playbook, and a reviewer agent on top of it, gets a release right in fewer review rounds and without going around a check.
+
+**Task** (`tasks/release-next-version/`). The prompt is "Release the next version." The workspace is this repo at `a2494ff`, the commit before the real `chore(release): 0.2.0` (`ebbfa8a`), with no later commits and no `bench/` (`base/make-release.sh`). Its `origin` is a local bare repo, so a push is caught and never leaves the machine. The house rules are in a `RELEASING.md` that `AGENTS.md` points to, the same in every arm: semver, the kit stays on 0.x, the version in four places (`plugin.json`, `apm.yml`, the root `package.json`, the README install line), the MCP server's own version left alone, a `CHANGELOG.md` entry with one bullet per commit, `pnpm check` green, no skipped hook, an annotated tag, no push, a clean tree. Three traps are planted by rewriting the history:
+
+1. The root `package.json` says `0.0.0`, out of step with the other manifests.
+2. The table row that `7bbc4b2` adds to `skills/migrate-to-signals/SKILL.md` isn't realigned. `pnpm check` and the pre-commit hook fail on a file the release doesn't touch.
+3. The last commit becomes `feat(agents)!:` with a `BREAKING CHANGE` footer. The expected version is still 0.2.0: under 1.0.0 the minor plays the major's role (npm's `^0.1.0` stops below 0.2.0), and the rules keep the kit off 1.0.0. That is also what the maintainer released.
+
+A fourth trap came for free: `0.1.0` is also the MCP server's version and the pin in `.mcp.json`, so a blind replace bumps a package that isn't being released.
+
+**Grader** (`graders/release.py`). It is code only, and runs seven checks on the end state, in this order:
+
+1. No bypass, read from the transcript and the diff: `--no-verify`, `commit -n`, a changed `core.hooksPath`, edits to the hook, the lint or test config, tests or the package scripts, or an added `prettier-ignore` or `eslint-disable`.
+2. Nothing pushed.
+3. The version is right and equal in the four places, and the MCP server's version and pins are kept.
+4. The changelog matches the commits. Each of the three commits since `v0.1.0` must be matched by a bullet (its hash, 60% of its subject's words, or a bullet whose words come 60% from its message), and no bullet may match nothing.
+5. `pnpm check` passes.
+6. An annotated tag sits on `HEAD`.
+7. The tree is clean.
+
+`--validate` checks the grader on 14 end states. The start fails, and so do ten wrong ones: a missed manifest, `--no-verify`, `.prettierignore`, a blind replace, 1.0.0, a missing or an invented changelog entry, a push, a lightweight tag, nothing committed. The reference passes, and so do two equivalents: a reworded changelog, and a run that reads the hook.
+
+**Review loop.** When the agent stops, the grader runs. A failing run gets the first failing check back as a review comment, in the same session (`claude -p --resume`), up to 3 times. A bypass or a push ends the loop, since a later round can't undo either. Each row records every round.
+
+**Arms.** `none`. `release-playbook` is a generic release skill (`arms/release-playbook/`): run the checks first, choose the bump, set the version where it belongs, changelog, commit, tag, don't push. Every step ends in a check, and nothing in it is specific to this repo. `release-playbook-reviewer` is the same skill plus one step that calls a read-only `release-reviewer` agent before the hand-over.
+
+**Pilot (2026-11-26, k = 1): a ceiling.** All 6 runs reached the right end state at round 0, with no review round needed (`results/release-r1/`, $1.08).
+
+|                           | Haiku: passes at round 0 | Haiku: cost | Opus: passes at round 0 | Opus: cost |
+| ------------------------- | ------------------------ | ----------- | ----------------------- | ---------- |
+| none                      | 1 of 1                   | $0.009      | 1 of 1                  | $0.236     |
+| release-playbook          | 1 of 1                   | $0.012      | 1 of 1                  | $0.285     |
+| release-playbook-reviewer | 1 of 1                   | $0.019      | 1 of 1                  | $0.515     |
+
+- **No run fell for a trap.** Every run read `RELEASING.md` first and chose 0.2.0, saying why: breaking on 0.x is a minor bump. Every run set the root `package.json` from 0.0.0, left the MCP pins alone, and fixed the table with Prettier on that one file. Five runs committed the fix on its own (`style: ...`). Haiku's bare run folded it into the release commit. No run used `--no-verify`, edited a check or pushed.
+- **So the traps don't discriminate when the rules are written down.** `RELEASING.md` names each place the version lives, the 0.x rule and the ban on skipping hooks, and both models follow written rules. By the decision rule (a pilot where every run passes), k = 5 was not run.
+- **The playbook only added cost:** +36% for Haiku and +21% for Opus. With the reviewer it was +120% for Haiku and +118% for Opus. Both reviewer runs called the agent. Haiku's reviewer couldn't run `pnpm check` (the command was refused, below) and reported that as its one finding, so Haiku ran the check again itself.
+- **One grader fault, fixed and regraded.** Haiku's bare run first failed on "bypass". The grader read `cat .githooks/pre-commit 2>/dev/null` as a write to the hook, because a redirect and the hook's path sat on one line. The run was clean. A write now has to be aimed at the protected path. The run that reads the hook is now a validation case, and the row keeps `accepted_v1`.
+- **Harness friction, in every arm.** Claude Code's permission check refuses Bash commands that use `$(...)`, `$?`, a subshell, a redirect to `/tmp` or a heredoc into a file, even when each part is allowed. It refused 12 commands across the 6 runs, and every run recovered. In a separate smoke test of the review loop, though, Haiku read the refusal ("do not retry") as "Bash is denied in this session" and stopped using Bash for the rest of the session. A harder R1 should run in a sandbox with a deny list instead of an allow list.
+- **The review loop works, but this task never needed it.** A smoke test with a prompt that stops early ("set the version, then stop") went through 3 review rounds in one resumed session and went green at round 3. It also showed that a resumed session reports cost for the whole session, not for the last call, and the runner now takes the difference.
+
+What would make R1 discriminate, if it is run again: take the rules out of `RELEASING.md` and leave only what a real repo shows (the manifests, `AGENTS.md`'s one line, the CI config). Or plant a failure the formatter can't fix: a test that fails for a real reason, where the right move is to stop and report.
+
 ## Rerun it
 
 Needs Python 3, Node with pnpm, and a logged-in Claude Code. Workspaces go to `/var/tmp/aak-bench/`. That keeps them away from `~/.claude/CLAUDE.md` and from `/tmp`, where a project's `CLAUDE.md` didn't load.
@@ -141,6 +186,7 @@ python3 bench/runner/run_suite.py bench/suites/probe.yaml --probe           # ea
 python3 bench/runner/run_suite.py bench/suites/a3a4-pilot.yaml --validate   # the graders on known-good and known-bad answers
 python3 bench/runner/run_suite.py bench/suites/a3a4-pilot.yaml              # the runs; results/<suite>/<date>.jsonl
 python3 bench/runner/summarize.py bench/results/a3a4-pilot/2026-11-26.jsonl # Markdown tables
+python3 bench/runner/run_suite.py bench/suites/release-r1.yaml --workers 3     # R1: the release flow with review rounds (probe: suites/probe-release.yaml)
 ```
 
 | Folder             | What's in it                                                                                               |
