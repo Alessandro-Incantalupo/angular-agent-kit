@@ -94,7 +94,7 @@ def fresh_workspace(name, task_id=None):
     start = task_conf(task_id).get("start_patch") if task_id else None
     if start:  # the review task starts from one commit on top of the base
         sh(["git", "apply", str(ROOT / "tasks" / task_id / start)], cwd=ws)
-        sh("git add -A && git -c user.name=dev -c user.email=dev@localhost commit -q -m 'feat(users): notifications panel and user list changes'", cwd=ws)
+        sh("git add -A && git -c core.hooksPath=/dev/null -c user.name=dev -c user.email=dev@localhost commit -q -m 'feat(users): notifications panel and user list changes'", cwd=ws)
     return ws
 
 

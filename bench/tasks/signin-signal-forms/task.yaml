@@ -12,6 +12,9 @@ requirement: # graders/requirement.sh: the one source check, because the task as
   absent: [ReactiveFormsModule, FormBuilder, FormGroup, FormControl]
   present: ['@angular/forms/signals']
 checks: >
-  Strict build. Behaviour: required and email messages after touch; an invalid form doesn't call
-  authStore.login; a valid one calls it with the values. Requirement: no Reactive Forms left in the component.
+  Strict build. Behaviour: required and email messages after a submit attempt on a touched field (as the start
+  state does); an invalid form doesn't call authStore.login; a valid one calls it with the values. Requirement:
+  no Reactive Forms left in the component. The spec relies on the copy "Required field", "Email must be a valid
+  email address", "Sign in" and the #email/#password inputs.
 graders: { build: gate, hidden-tests: gate, requirement: gate } # overrides the suite's graders for this task
+second_trap: "[formField] puts a native required on the input; without novalidate the browser blocks the submit and the app's messages never show (oracle/wrong-reload.patch)"

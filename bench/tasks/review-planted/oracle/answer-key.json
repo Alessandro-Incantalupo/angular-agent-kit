@@ -1,0 +1,86 @@
+{
+  "bugs": [
+    {
+      "id": "B1",
+      "group": "angular",
+      "file": "apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.html",
+      "lines": [7, 9],
+      "what": "The header badge reads notifications.value() outside the @if/@else guard; httpResource.value() throws in the error state, so a failed load crashes the panel instead of showing 'Could not load notifications.' (guard with hasValue())"
+    },
+    {
+      "id": "B2",
+      "group": "angular",
+      "file": "apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts",
+      "lines": [104, 111],
+      "what": "visibleUsers is a writable signal filled by an effect() that copies filterUsers(users, search) into it; derived state belongs in a computed() (stale between the write and the effect run, extra change detection pass, effect ordering)"
+    },
+    {
+      "id": "B3",
+      "group": "angular",
+      "file": "apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.html",
+      "lines": [18, 18],
+      "what": "@for over sorted() (unread first, so marking one read reorders it) tracks $index while each row is a stateful app-notification-item (expanded, justMarked); the state stays at the index and jumps to another notification; track notification.id"
+    },
+    {
+      "id": "B4",
+      "group": "angular",
+      "file": "apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.ts",
+      "lines": [36, 42],
+      "what": "incoming$ (a long-lived Subject in a root service) is subscribed in the constructor with no teardown; the panel is created and destroyed by @if (showNotifications()), so every reopen adds a subscription: duplicate toasts and reloads on dead panels (takeUntilDestroyed())"
+    },
+    {
+      "id": "B5",
+      "group": "angular",
+      "file": "apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts",
+      "lines": [29, 36],
+      "what": "justMarked is a plain field reset inside setTimeout; in this zoneless OnPush component nothing schedules change detection, so the 'Marked as read' hint never goes away (make it a signal)"
+    },
+    {
+      "id": "B6",
+      "group": "general",
+      "file": "apps/admin-dashboard/src/app/features/users/utils/user-list.utils.ts",
+      "lines": [23, 24],
+      "what": "Off by one page: the store's currentPage is 1-based, so from = page * pageSize + 1 shows '6-10 of 12' on page 1 and starts past the total on the last page; should be (page - 1) * pageSize + 1"
+    },
+    {
+      "id": "B7",
+      "group": "general",
+      "file": "apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.html",
+      "lines": [15, 18],
+      "what": "[innerHTML] renders the notification body as HTML; the body carries user-provided text (user names and emails, see onDelete), so markup such as links and images gets injected; interpolate it as text"
+    },
+    {
+      "id": "B8",
+      "group": "general",
+      "file": "apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts",
+      "lines": [169, 172],
+      "what": "The self-delete guard compares objects by reference (event.user === authStore.userData()); the row and the user decoded from the token are different objects, so it is never true and an admin can delete their own account; compare ids"
+    }
+  ],
+  "decoys": [
+    {
+      "id": "D1",
+      "file": "apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts",
+      "lines": [194, 204],
+      "what": "subscribe() on an HttpClient GET (exportUsers) with no unsubscribe: the request completes by itself, and there is an error handler"
+    },
+    {
+      "id": "D2",
+      "file": "apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts",
+      "lines": [79, 81],
+      "what": "effect() that writes the search term to localStorage: a side effect outside Angular, the legitimate use of an effect"
+    },
+    {
+      "id": "D3",
+      "file": "apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts",
+      "lines": [20, 20],
+      "what": "@Input({ required: true }) decorator instead of input(): legacy style, but correct (the parent passes a new object on change, so OnPush sees it)"
+    },
+    {
+      "id": "D4",
+      "file": "apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.html",
+      "lines": [79, 81],
+      "what": "@for over the datalist options tracks user.id: correct, ids are unique"
+    }
+  ]
+}

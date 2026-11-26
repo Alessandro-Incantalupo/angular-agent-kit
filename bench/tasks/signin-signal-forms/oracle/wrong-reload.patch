@@ -1,0 +1,183 @@
+diff --git a/apps/admin-dashboard/src/app/features/auth/sign-in/sign-in.component.html b/apps/admin-dashboard/src/app/features/auth/sign-in/sign-in.component.html
+index 52338c5..76e69c6 100644
+--- a/apps/admin-dashboard/src/app/features/auth/sign-in/sign-in.component.html
++++ b/apps/admin-dashboard/src/app/features/auth/sign-in/sign-in.component.html
+@@ -1,8 +1,7 @@
+ <div class="flex min-h-screen items-center justify-center">
+   <form
+     class="bg-card my-10 w-full max-w-md space-y-6 rounded-lg p-6 shadow-lg"
+-    [formGroup]="form"
+-    (ngSubmit)="onSubmit()"
++    (submit)="onSubmit()"
+   >
+     <div class="text-center">
+       <h2 class="text-color-foreground mb-1 text-3xl font-semibold">
+@@ -51,18 +50,18 @@
+           id="email"
+           [class]="{
+             'is__invalid-input':
+-              (submitted && hasError('email', 'required')) ||
++              (submitted() && hasError('email', 'required')) ||
+               hasError('email', 'email'),
+           }"
+           class="peer block"
+           placeholder=" "
+-          formControlName="email"
++          [formField]="signInForm.email"
+         />
+         <label
+           for="email"
+           [class]="{
+             'peer-focus:text-destructive!':
+-              (submitted && hasError('email', 'required')) ||
++              (submitted() && hasError('email', 'required')) ||
+               hasError('email', 'email'),
+           }"
+           class="bg-background text-color-muted-foreground peer-focus:text-primary absolute top-2 left-1 z-10 origin-[0] -translate-y-4 scale-95 transform px-2 text-sm duration-300 peer-placeholder-shown:top-1/2 peer-placeholder-shown:-translate-y-1/2 peer-placeholder-shown:scale-100 peer-focus:top-2 peer-focus:-translate-y-4 peer-focus:scale-95 peer-focus:px-2"
+@@ -70,12 +69,12 @@
+           Email address
+         </label>
+       </div>
+-      @if (submitted && hasError('email', 'required')) {
++      @if (submitted() && hasError('email', 'required')) {
+         <div class="is__invalid-error">
+           <div>Required field</div>
+         </div>
+       }
+-      @if (submitted && hasError('email', 'email')) {
++      @if (submitted() && hasError('email', 'email')) {
+         <div class="is__invalid-error">
+           <div>Email must be a valid email address</div>
+         </div>
+@@ -83,20 +82,20 @@
+ 
+       <div class="relative">
+         <input
+-          [type]="passwordTextType ? 'text' : 'password'"
++          [type]="passwordTextType() ? 'text' : 'password'"
+           id="password"
+           [class]="{
+-            'is__invalid-input': submitted && hasError('password', 'required'),
++            'is__invalid-input': submitted() && hasError('password', 'required'),
+           }"
+           class="peer block"
+           placeholder=" "
+-          formControlName="password"
++          [formField]="signInForm.password"
+         />
+         <label
+           for="password"
+           [class]="{
+             'peer-focus:text-destructive!':
+-              submitted && hasError('password', 'required'),
++              submitted() && hasError('password', 'required'),
+           }"
+           class="bg-background text-color-muted-foreground peer-focus:text-primary absolute top-2 left-1 z-10 origin-[0] -translate-y-4 scale-95 transform px-2 text-sm duration-300 peer-placeholder-shown:top-1/2 peer-placeholder-shown:-translate-y-1/2 peer-placeholder-shown:scale-100 peer-focus:top-2 peer-focus:-translate-y-4 peer-focus:scale-95 peer-focus:px-2"
+         >
+@@ -108,7 +107,7 @@
+         >
+           <svg-icon
+             [src]="
+-              !passwordTextType
++              !passwordTextType()
+                 ? 'assets/icons/heroicons/outline/eye-off.svg'
+                 : 'assets/icons/heroicons/outline/eye.svg'
+             "
+@@ -117,7 +116,7 @@
+           </svg-icon>
+         </span>
+       </div>
+-      @if (submitted && hasError('password', 'required')) {
++      @if (submitted() && hasError('password', 'required')) {
+         <div class="is__invalid-error">
+           <div>Required field</div>
+         </div>
+diff --git a/apps/admin-dashboard/src/app/features/auth/sign-in/sign-in.component.ts b/apps/admin-dashboard/src/app/features/auth/sign-in/sign-in.component.ts
+index d9e184a..b16340e 100644
+--- a/apps/admin-dashboard/src/app/features/auth/sign-in/sign-in.component.ts
++++ b/apps/admin-dashboard/src/app/features/auth/sign-in/sign-in.component.ts
+@@ -5,11 +5,7 @@ import {
+   inject,
+   signal,
+ } from '@angular/core';
+-import {
+-  NonNullableFormBuilder,
+-  ReactiveFormsModule,
+-  Validators,
+-} from '@angular/forms';
++import { email, form, FormField, required } from '@angular/forms/signals';
+ import { Router, RouterLink } from '@angular/router';
+ import { AuthStore } from '@core/state/auth.store';
+ import { SvgIconComponent } from 'angular-svg-icon';
+@@ -17,28 +13,35 @@ import { PATHS } from '../../../core/constants/routes';
+ import { AuthService } from '../../../core/services/auth.service';
+ import { ButtonComponent } from '../../../shared/button/button.component';
+ 
++interface SignInModel {
++  email: string;
++  password: string;
++}
++
+ @Component({
+   selector: 'app-sign-in',
+-  imports: [SvgIconComponent, RouterLink, ButtonComponent, ReactiveFormsModule],
++  imports: [SvgIconComponent, RouterLink, ButtonComponent, FormField],
+   templateUrl: './sign-in.component.html',
+   styles: ``,
+   changeDetection: ChangeDetectionStrategy.OnPush,
+ })
+ export default class SignInComponent {
+-  nnfb = inject(NonNullableFormBuilder);
+   router = inject(Router);
+   authService = inject(AuthService);
+   protected authStore = inject(AuthStore);
+ 
+   isLoading = signal(false);
+-  submitted = false;
+-  passwordTextType!: boolean;
++  submitted = signal(false);
++  passwordTextType = signal(false);
+   loginError = signal<string | null>(null); // Store login error
+   protected PATHS = PATHS;
+ 
+-  form = this.nnfb.group({
+-    email: ['', [Validators.required, Validators.email]],
+-    password: ['', [Validators.required]],
++  private readonly model = signal<SignInModel>({ email: '', password: '' });
++
++  protected readonly signInForm = form(this.model, (path) => {
++    required(path.email);
++    email(path.email);
++    required(path.password);
+   });
+ 
+   readonly handleRedirect = effect(() => {
+@@ -51,20 +54,20 @@ export default class SignInComponent {
+   });
+ 
+   onSubmit() {
+-    this.submitted = true;
+-    if (this.form.invalid) return;
++    this.submitted.set(true);
++    if (this.signInForm().invalid()) return;
+ 
+-    const { email, password } = this.form.value;
++    const { email, password } = this.model();
+     this.authStore.login({ email, password });
+   }
+ 
+-  // Helper function to check form field validity
+-  hasError(controlName: string, errorType: string): boolean | undefined {
+-    const control = this.form.get(controlName);
+-    return control?.hasError(errorType) && control.touched;
++  // Helper to check one field's validity: the error is shown once the field was touched
++  hasError(field: 'email' | 'password', kind: string): boolean {
++    const state = this.signInForm[field]();
++    return state.touched() && state.errors().some((error) => error.kind === kind);
+   }
+ 
+   togglePasswordTextType() {
+-    this.passwordTextType = !this.passwordTextType;
++    this.passwordTextType.update((shown) => !shown);
+   }
+ }

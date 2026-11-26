@@ -1,0 +1,474 @@
+diff --git a/apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.html b/apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.html
+new file mode 100644
+index 0000000..d4b1198
+--- /dev/null
++++ b/apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.html
+@@ -0,0 +1,32 @@
++<article
++  class="border-muted border-b py-2"
++  [class.opacity-60]="notification.read"
++>
++  <button
++    type="button"
++    class="text-color-foreground w-full text-left text-sm font-medium"
++    [attr.aria-expanded]="expanded()"
++    (click)="toggle()"
++  >
++    {{ notification.title }}
++  </button>
++
++  @if (expanded()) {
++    <p
++      class="text-color-muted-foreground mt-1 text-sm"
++      [innerHTML]="notification.body"
++    ></p>
++    @if (!notification.read) {
++      <button
++        type="button"
++        class="text-primary mt-1 text-xs font-semibold"
++        (click)="markAsRead()"
++      >
++        Mark as read
++      </button>
++    }
++  }
++  @if (justMarked) {
++    <p class="mt-1 text-xs text-green-600">Marked as read</p>
++  }
++</article>
+diff --git a/apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts b/apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts
+new file mode 100644
+index 0000000..62d9454
+--- /dev/null
++++ b/apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts
+@@ -0,0 +1,37 @@
++import {
++  ChangeDetectionStrategy,
++  Component,
++  Input,
++  output,
++  signal,
++} from '@angular/core';
++import { AppNotification } from '../notifications.service';
++
++const MARKED_HINT_MS = 1500;
++
++@Component({
++  selector: 'app-notification-item',
++  imports: [],
++  templateUrl: './notification-item.component.html',
++  styles: ``,
++  changeDetection: ChangeDetectionStrategy.OnPush,
++})
++export class NotificationItemComponent {
++  @Input({ required: true }) notification!: AppNotification;
++
++  readonly markRead = output<AppNotification>();
++  readonly expanded = signal(false);
++
++  toggle() {
++    this.expanded.update(expanded => !expanded);
++  }
++
++  // Confirms the click for a moment after "Mark as read"
++  justMarked = false;
++
++  markAsRead() {
++    this.markRead.emit(this.notification);
++    this.justMarked = true;
++    setTimeout(() => (this.justMarked = false), MARKED_HINT_MS);
++  }
++}
+diff --git a/apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.html b/apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.html
+new file mode 100644
+index 0000000..3bf01f7
+--- /dev/null
++++ b/apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.html
+@@ -0,0 +1,36 @@
++<section
++  class="bg-card border-muted rounded-lg border p-4 shadow-md"
++  aria-label="Notifications"
++>
++  <header class="mb-3 flex items-center justify-between">
++    <h2 class="text-color-foreground text-lg font-semibold">Notifications</h2>
++    <span class="bg-primary text-primary-foreground rounded-full px-2 text-xs">
++      {{ notifications.value().length }}
++    </span>
++  </header>
++
++  @if (notifications.isLoading()) {
++    <p class="text-color-muted-foreground text-sm">Loading notifications…</p>
++  } @else if (notifications.error()) {
++    <p class="text-sm text-red-500">Could not load notifications.</p>
++  } @else {
++    <ul>
++      @for (notification of sorted(); track $index) {
++        <li>
++          <app-notification-item
++            [notification]="notification"
++            (markRead)="markAsRead($event)"
++          />
++        </li>
++      }
++    </ul>
++
++    <button
++      type="button"
++      class="text-primary mt-3 text-sm font-semibold"
++      (click)="markAllAsRead()"
++    >
++      Mark all as read
++    </button>
++  }
++</section>
+diff --git a/apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.ts b/apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.ts
+new file mode 100644
+index 0000000..2f3a04c
+--- /dev/null
++++ b/apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.ts
+@@ -0,0 +1,57 @@
++import { httpResource } from '@angular/common/http';
++import {
++  ChangeDetectionStrategy,
++  Component,
++  computed,
++  inject,
++} from '@angular/core';
++import { toast } from 'ngx-sonner';
++import { NotificationItemComponent } from '../notification-item/notification-item.component';
++import {
++  AppNotification,
++  NotificationsService,
++} from '../notifications.service';
++
++@Component({
++  selector: 'app-notifications-panel',
++  imports: [NotificationItemComponent],
++  templateUrl: './notifications-panel.component.html',
++  styles: ``,
++  changeDetection: ChangeDetectionStrategy.OnPush,
++})
++export class NotificationsPanelComponent {
++  private readonly notificationsService = inject(NotificationsService);
++
++  readonly notifications = httpResource<AppNotification[]>(
++    () => this.notificationsService.notificationsUrl,
++    { defaultValue: [] }
++  );
++  // Unread first; sort() is stable, so the server's order is kept otherwise
++  readonly sorted = computed(() =>
++    [...this.notifications.value()].sort(
++      (a, b) => Number(a.read) - Number(b.read)
++    )
++  );
++
++  constructor() {
++    // New notifications from this tab: tell the user, then fetch the list again
++    this.notificationsService.incoming$.subscribe(notification => {
++      toast.info(notification.title);
++      this.notifications.reload();
++    });
++  }
++
++  markAsRead(notification: AppNotification) {
++    this.notifications.value.update(all =>
++      all.map(n => (n.id === notification.id ? { ...n, read: true } : n))
++    );
++    this.notificationsService.markAsRead(notification.id).subscribe();
++  }
++
++  markAllAsRead() {
++    this.notifications.value.update(all =>
++      all.map(n => ({ ...n, read: true }))
++    );
++    this.notificationsService.markAllAsRead().subscribe();
++  }
++}
+diff --git a/apps/admin-dashboard/src/app/features/notifications/notifications.service.ts b/apps/admin-dashboard/src/app/features/notifications/notifications.service.ts
+new file mode 100644
+index 0000000..4a7590a
+--- /dev/null
++++ b/apps/admin-dashboard/src/app/features/notifications/notifications.service.ts
+@@ -0,0 +1,42 @@
++import { HttpClient } from '@angular/common/http';
++import { Injectable, inject } from '@angular/core';
++import { injectBaseUrl } from '@core/CIF/inject-base-url';
++import { Subject } from 'rxjs';
++
++export interface AppNotification {
++  id: number;
++  title: string;
++  body: string;
++  read: boolean;
++}
++
++@Injectable({
++  providedIn: 'root',
++})
++export class NotificationsService {
++  private readonly http = inject(HttpClient);
++  private readonly createUrlRemote = injectBaseUrl();
++
++  readonly notificationsUrl = this.createUrlRemote(
++    `/notifications`,
++    () => `/notifications`
++  );
++
++  // Notifications raised in this tab (e.g. after deleting a user), shown before the next fetch
++  private readonly incoming = new Subject<AppNotification>();
++  readonly incoming$ = this.incoming.asObservable();
++
++  push(notification: AppNotification) {
++    this.incoming.next(notification);
++  }
++
++  markAsRead(id: number) {
++    return this.http.patch<AppNotification>(`${this.notificationsUrl}/${id}`, {
++      read: true,
++    });
++  }
++
++  markAllAsRead() {
++    return this.http.post<void>(`${this.notificationsUrl}/read-all`, {});
++  }
++}
+diff --git a/apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.html b/apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.html
+index 049de54..a967d48 100644
+--- a/apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.html
++++ b/apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.html
+@@ -4,6 +4,13 @@
+       {{ t('users.title') }}
+     </h1>
+     <div class="flex items-center gap-3">
++      <button
++        class="bg-card text-card-foreground hover:bg-muted border-border rounded border px-6 py-3 font-medium shadow-sm"
++        (click)="showNotifications.set(!showNotifications())"
++        type="button"
++      >
++        🔔 Notifications
++      </button>
+       <button
+         class="bg-primary hover:bg-primary/90 focus:ring-primary/50 text-color-foreground transform rounded px-6 py-3 font-medium shadow-md transition-transform hover:scale-105 focus:ring-2"
+         (click)="userStore.resetDemoData()"
+@@ -34,6 +41,10 @@
+     </div>
+   </div>
+ 
++  @if (showNotifications()) {
++    <app-notifications-panel class="mb-6" />
++  }
++
+   <app-user-abilities
+     [roleDescription]="authStore.roleDescription()"
+     [isAuthenticated]="authStore.isAuthenticated()"
+@@ -55,9 +66,34 @@
+   } @else {
+     @if (userStore.hasUsers()) {
+       <div class="flex flex-col">
++        <div class="mb-4 flex flex-wrap items-center gap-3">
++          <input
++            type="search"
++            class="border-border rounded border px-3 py-2 text-sm"
++            placeholder="Search by name or email"
++            list="user-suggestions"
++            [value]="search()"
++            (input)="search.set($any($event.target).value)"
++          />
++          <datalist id="user-suggestions">
++            @for (user of userStore.users(); track user.id) {
++              <option [value]="user.name"></option>
++            }
++          </datalist>
++          <span class="text-color-muted-foreground ml-auto text-sm">
++            {{ pageLabel() }}
++          </span>
++          <button
++            class="border-border rounded border px-4 py-2 text-sm font-medium"
++            (click)="exportCsv()"
++            type="button"
++          >
++            Export CSV
++          </button>
++        </div>
+         @defer (on viewport) {
+           <app-prime-ng-table
+-            [users]="userStore.users()"
++            [users]="visibleUsers()"
+             [roles]="roles"
+             [readOnly]="!authStore.canEdit()"
+             [totalUsers]="userStore.totalItems()"
+diff --git a/apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts b/apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts
+index 2649eba..3c1eb3d 100644
+--- a/apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts
++++ b/apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts
+@@ -2,16 +2,21 @@ import { User } from '@admin-dashboard-nx-monorepo/models';
+ import {
+   ChangeDetectionStrategy,
+   Component,
++  computed,
+   CUSTOM_ELEMENTS_SCHEMA,
++  effect,
+   inject,
+   signal,
+ } from '@angular/core';
+ import { AuthStore } from '@core/state/auth.store';
+ import { RoleSelectorComponent } from '@features/users/components/role-selector/role-selector.component';
+ import { UserAbilitiesComponent } from '@features/users/components/user-abilities/user-abilities.component';
++import { UsersService } from '@features/users/services/user.service';
+ import { UsersStore } from '@features/users/state/user.store';
+ 
+ import { RouterLink } from '@angular/router';
++import { NotificationsPanelComponent } from '@features/notifications/notifications-panel/notifications-panel.component';
++import { NotificationsService } from '@features/notifications/notifications.service';
+ import { TranslocoDirective } from '@jsverse/transloco';
+ import { PrimeNgTableComponent } from '@shared/prime-ng-table/prime-ng-table.component';
+ import { toast } from 'ngx-sonner';
+@@ -20,6 +25,9 @@ import { Dialog } from 'primeng/dialog';
+ import { PaginatorState } from 'primeng/paginator';
+ import { UserFormSignalComponent } from '../../components/user-form-signal/user-form-signal.component';
+ import { UserFormComponent } from '../../components/user-form/user-form.component';
++import { filterUsers, pageRangeLabel } from '../../utils/user-list.utils';
++
++const SEARCH_KEY = 'users.search';
+ 
+ @Component({
+   selector: 'app-user-list',
+@@ -32,6 +40,7 @@ import { UserFormComponent } from '../../components/user-form/user-form.componen
+     UserAbilitiesComponent,
+     Dialog,
+     RouterLink,
++    NotificationsPanelComponent,
+   ],
+   templateUrl: './user-list.component.html',
+   styles: `
+@@ -45,8 +54,20 @@ import { UserFormComponent } from '../../components/user-form/user-form.componen
+ export default class UserListComponent {
+   protected userStore = inject(UsersStore);
+   protected authStore = inject(AuthStore);
++  private usersService = inject(UsersService);
++  private notificationsService = inject(NotificationsService);
+ 
+   readonly showForm = signal(false);
++  readonly showNotifications = signal(false);
++  readonly search = signal(localStorage.getItem(SEARCH_KEY) ?? '');
++  readonly pageLabel = computed(() =>
++    pageRangeLabel(
++      this.userStore.currentPage(),
++      this.userStore.pageSize(),
++      this.userStore.totalItems()
++    )
++  );
++
+   readonly useSignalForm = signal(true);
+   clonedUsers: { [s: string]: User } = {};
+   readonly roles = [
+@@ -55,6 +76,10 @@ export default class UserListComponent {
+     { label: 'Admin', value: 'admin' },
+   ];
+ 
++  private readonly persistSearch = effect(() => {
++    localStorage.setItem(SEARCH_KEY, this.search());
++  });
++
+   readonly demoCredentials = [
+     {
+       email: 'admin@example.com',
+@@ -76,6 +101,14 @@ export default class UserListComponent {
+     { name: 'Tab 3' },
+   ]);
+   readonly activeTab = signal<string>('Tab 1');
++  readonly visibleUsers = signal<User[]>([]);
++
++  constructor() {
++    // The search applies to the page the store has loaded
++    effect(() => {
++      this.visibleUsers.set(filterUsers(this.userStore.users(), this.search()));
++    });
++  }
+ 
+   quickLogin(userType: 'admin' | 'user') {
+     const credentials = this.demoCredentials.find(
+@@ -133,6 +166,11 @@ export default class UserListComponent {
+       return;
+     }
+ 
++    if (event.user === this.authStore.userData()) {
++      toast.error('You cannot delete your own account.');
++      return;
++    }
++
+     // Confirmation dialog
+     const confirmed = confirm(
+       `Are you sure you want to delete user "${event.user.name}"?`
+@@ -145,6 +183,24 @@ export default class UserListComponent {
+     }
+ 
+     this.userStore.deleteUser(event.user.id);
++    this.notificationsService.push({
++      id: Date.now(),
++      title: 'Deleting user',
++      body: `${event.user.name} (${event.user.email}) is being removed.`,
++      read: false,
++    });
++  }
++
++  exportCsv() {
++    this.usersService.exportUsers().subscribe({
++      next: csv => {
++        const link = document.createElement('a');
++        link.href = `data:text/csv;charset=utf-8,${encodeURIComponent(csv)}`;
++        link.download = 'users.csv';
++        link.click();
++      },
++      error: () => toast.error('Export failed'),
++    });
+   }
+ 
+   toggleForm() {
+diff --git a/apps/admin-dashboard/src/app/features/users/services/user.service.ts b/apps/admin-dashboard/src/app/features/users/services/user.service.ts
+index 6111624..c5c1553 100644
+--- a/apps/admin-dashboard/src/app/features/users/services/user.service.ts
++++ b/apps/admin-dashboard/src/app/features/users/services/user.service.ts
+@@ -40,6 +40,10 @@ export class UsersService {
+     return this.http.delete<void>(`${this.usersUrl}/${userId}`);
+   }
+ 
++  exportUsers() {
++    return this.http.get(`${this.usersUrl}/export`, { responseType: 'text' });
++  }
++
+   getUserStats() {
+     return this.http.get<{ [key: string]: number }>(`${this.usersUrl}/stats`);
+   }
+diff --git a/apps/admin-dashboard/src/app/features/users/utils/user-list.utils.ts b/apps/admin-dashboard/src/app/features/users/utils/user-list.utils.ts
+new file mode 100644
+index 0000000..589e4c9
+--- /dev/null
++++ b/apps/admin-dashboard/src/app/features/users/utils/user-list.utils.ts
+@@ -0,0 +1,26 @@
++import { User } from '@admin-dashboard-nx-monorepo/models';
++
++/** Case-insensitive match on name or email; an empty term keeps everyone. */
++export function filterUsers(users: User[], term: string): User[] {
++  const query = term.trim().toLowerCase();
++  if (!query) return users;
++
++  return users.filter(
++    user =>
++      user.name.toLowerCase().includes(query) ||
++      user.email.toLowerCase().includes(query)
++  );
++}
++
++/** "6–10 of 12" for the current page. */
++export function pageRangeLabel(
++  page: number,
++  pageSize: number,
++  total: number
++): string {
++  if (total === 0) return '0 of 0';
++
++  const from = page * pageSize + 1;
++  const to = Math.min(from + pageSize - 1, total);
++  return `${from}–${to} of ${total}`;
++}

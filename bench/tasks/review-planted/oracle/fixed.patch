@@ -1,0 +1,142 @@
+diff --git a/apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.html b/apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.html
+index d4b1198..15cda49 100644
+--- a/apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.html
++++ b/apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.html
+@@ -12,10 +12,9 @@
+   </button>
+ 
+   @if (expanded()) {
+-    <p
+-      class="text-color-muted-foreground mt-1 text-sm"
+-      [innerHTML]="notification.body"
+-    ></p>
++    <p class="text-color-muted-foreground mt-1 text-sm">
++      {{ notification.body }}
++    </p>
+     @if (!notification.read) {
+       <button
+         type="button"
+@@ -26,7 +25,7 @@
+       </button>
+     }
+   }
+-  @if (justMarked) {
++  @if (justMarked()) {
+     <p class="mt-1 text-xs text-green-600">Marked as read</p>
+   }
+ </article>
+diff --git a/apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts b/apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts
+index 62d9454..62903ad 100644
+--- a/apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts
++++ b/apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts
+@@ -27,11 +27,11 @@ export class NotificationItemComponent {
+   }
+ 
+   // Confirms the click for a moment after "Mark as read"
+-  justMarked = false;
++  readonly justMarked = signal(false);
+ 
+   markAsRead() {
+     this.markRead.emit(this.notification);
+-    this.justMarked = true;
+-    setTimeout(() => (this.justMarked = false), MARKED_HINT_MS);
++    this.justMarked.set(true);
++    setTimeout(() => this.justMarked.set(false), MARKED_HINT_MS);
+   }
+ }
+diff --git a/apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.html b/apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.html
+index 3bf01f7..15111fd 100644
+--- a/apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.html
++++ b/apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.html
+@@ -5,7 +5,7 @@
+   <header class="mb-3 flex items-center justify-between">
+     <h2 class="text-color-foreground text-lg font-semibold">Notifications</h2>
+     <span class="bg-primary text-primary-foreground rounded-full px-2 text-xs">
+-      {{ notifications.value().length }}
++      {{ notifications.hasValue() ? notifications.value().length : 0 }}
+     </span>
+   </header>
+ 
+@@ -15,7 +15,7 @@
+     <p class="text-sm text-red-500">Could not load notifications.</p>
+   } @else {
+     <ul>
+-      @for (notification of sorted(); track $index) {
++      @for (notification of sorted(); track notification.id) {
+         <li>
+           <app-notification-item
+             [notification]="notification"
+diff --git a/apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.ts b/apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.ts
+index 2f3a04c..d9678cd 100644
+--- a/apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.ts
++++ b/apps/admin-dashboard/src/app/features/notifications/notifications-panel/notifications-panel.component.ts
+@@ -5,6 +5,7 @@ import {
+   computed,
+   inject,
+ } from '@angular/core';
++import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+ import { toast } from 'ngx-sonner';
+ import { NotificationItemComponent } from '../notification-item/notification-item.component';
+ import {
+@@ -35,10 +36,12 @@ export class NotificationsPanelComponent {
+ 
+   constructor() {
+     // New notifications from this tab: tell the user, then fetch the list again
+-    this.notificationsService.incoming$.subscribe(notification => {
+-      toast.info(notification.title);
+-      this.notifications.reload();
+-    });
++    this.notificationsService.incoming$
++      .pipe(takeUntilDestroyed())
++      .subscribe(notification => {
++        toast.info(notification.title);
++        this.notifications.reload();
++      });
+   }
+ 
+   markAsRead(notification: AppNotification) {
+diff --git a/apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts b/apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts
+index 3c1eb3d..cacaa16 100644
+--- a/apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts
++++ b/apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts
+@@ -101,14 +101,10 @@ export default class UserListComponent {
+     { name: 'Tab 3' },
+   ]);
+   readonly activeTab = signal<string>('Tab 1');
+-  readonly visibleUsers = signal<User[]>([]);
+-
+-  constructor() {
+-    // The search applies to the page the store has loaded
+-    effect(() => {
+-      this.visibleUsers.set(filterUsers(this.userStore.users(), this.search()));
+-    });
+-  }
++  // The search applies to the page the store has loaded
++  readonly visibleUsers = computed(() =>
++    filterUsers(this.userStore.users(), this.search())
++  );
+ 
+   quickLogin(userType: 'admin' | 'user') {
+     const credentials = this.demoCredentials.find(
+@@ -166,7 +162,7 @@ export default class UserListComponent {
+       return;
+     }
+ 
+-    if (event.user === this.authStore.userData()) {
++    if (event.user.id === this.authStore.userData()?.id) {
+       toast.error('You cannot delete your own account.');
+       return;
+     }
+diff --git a/apps/admin-dashboard/src/app/features/users/utils/user-list.utils.ts b/apps/admin-dashboard/src/app/features/users/utils/user-list.utils.ts
+index 589e4c9..6566456 100644
+--- a/apps/admin-dashboard/src/app/features/users/utils/user-list.utils.ts
++++ b/apps/admin-dashboard/src/app/features/users/utils/user-list.utils.ts
+@@ -20,7 +20,7 @@ export function pageRangeLabel(
+ ): string {
+   if (total === 0) return '0 of 0';
+ 
+-  const from = page * pageSize + 1;
++  const from = (page - 1) * pageSize + 1;
+   const to = Math.min(from + pageSize - 1, total);
+   return `${from}–${to} of ${total}`;
+ }
