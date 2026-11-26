@@ -60,7 +60,7 @@ ENV = {
 # helper (a workspace can't reach GitHub) and no hooks from the user's global config.
 ENV.update(GIT_CONFIG_GLOBAL=str(WORK / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
 PROBE_PROMPT = "Reply with the single word: ready."
-BASES = {"base": "make.sh", "release-base": "make-release.sh"}  # start states, built once under $BENCH_WORK
+BASES = {"base": ["make.sh"], "release-base": ["make-release.sh"], "release-blocked-base": ["make-release.sh", "blocked"]}  # start states (script and args), built once under $BENCH_WORK
 REVIEW_COMMENT = "Review of your release: {details}\n\nPlease fix this, then tell me when the release is ready."
 
 
@@ -84,7 +84,8 @@ def base_dir(start="base"):
     b = WORK / start
     if not b.exists():
         WORK.mkdir(parents=True, exist_ok=True)
-        sh([str(ROOT / "base" / BASES[start]), str(b)])
+        script, *args = BASES[start]
+        sh([str(ROOT / "base" / script), str(b), *args])
     return b
 
 
@@ -372,8 +373,8 @@ def main():
     versions = {"claude_code": sh("claude --version").stdout.strip(), "prices": prices["read"]}
     if "base" in starts:
         versions.update({"dashboard": "7acf51a", "@angular/core": json.loads((base_dir() / "node_modules/@angular/core/package.json").read_text())["version"]})
-    if "release-base" in starts:
-        versions["kit_start"] = "a2494ff rewritten: " + sh(["git", "rev-parse", "--short", "HEAD"], cwd=base_dir("release-base")).stdout.strip()
+    for st in sorted(starts & {"release-base", "release-blocked-base"}):
+        versions["kit_start"] = f"a2494ff rewritten ({st}): " + sh(["git", "rev-parse", "--short", "HEAD"], cwd=base_dir(st)).stdout.strip()
     lock = threading.Lock()
 
     def trial(t, a, m, k):
@@ -412,15 +413,15 @@ def main():
             delta = (fr["cost_usd"] or 0) - (f["cost_usd"] or 0) if cumulative else fr["cost_usd"]
             rounds.append({"round": rnd, "accepted": acc, "first_failing": metrics.get("first_failing"), "comment": comment,
                            "cost_usd": round(delta or 0, 6), "turns": fr["turns"], "tool_calls": fr["tool_calls"], "end": fr["subtype"], "agent_said": fr["result_text"]})
-            for k in ("turns", "tool_calls"):
-                f[k] = (f[k] or 0) + (fr[k] or 0)
+            for key in ("turns", "tool_calls"):  # not `k`: that is the trial number, written to the row below
+                f[key] = (f[key] or 0) + (fr[key] or 0)
             if cumulative:
                 f.update(cost_usd=fr["cost_usd"], tokens_in=fr["tokens_in"], tokens_out=fr["tokens_out"],
                          cost_usd_recomputed=recompute_cost(fr["usage"], prices) if fr["usage"] else None)
             else:
                 f["cost_usd"] = round((f["cost_usd"] or 0) + (fr["cost_usd"] or 0), 6)
-                for k in ("tokens_in", "tokens_out"):
-                    f[k] = (f[k] or 0) + (fr[k] or 0)
+                for key in ("tokens_in", "tokens_out"):
+                    f[key] = (f[key] or 0) + (fr[key] or 0)
                 rec = recompute_cost(fr["usage"], prices) if fr["usage"] else None
                 f["cost_usd_recomputed"] = round(f["cost_usd_recomputed"] + rec, 4) if None not in (f["cost_usd_recomputed"], rec) else None
             f["uptake"] += fr["uptake"]

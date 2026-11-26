@@ -1,0 +1,1 @@
+../release-next-version/setup.sh
