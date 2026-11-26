@@ -4,6 +4,19 @@ An Angular team kit for coding agents. It teaches Claude Code, GitHub Copilot an
 
 The same files install three ways: as a Claude Code plugin marketplace, as a GitHub Copilot agent plugin, or with [APM](https://github.com/microsoft/apm) into any harness it supports.
 
+## What the eval showed
+
+Claude Code got the same Angular 22 tasks with and without the kit, on Haiku 5.5 and Opus 5.5. Hidden tests and a fixed answer key decide each run, not a model ([method and all results](https://github.com/Alessandro-Incantalupo/angular-agent-kit/blob/bench/bench/README.md#results-so-far)). The clearest effect is in code review: a commit with 5 planted Angular bugs and 3 general ones. With the kit's reviewer, both models found all 5 Angular bugs in every run. Two of them, out of 5 runs each:
+
+| Planted bug                                      | Haiku, no kit | Haiku, kit | Opus, no kit | Opus, kit |
+| ------------------------------------------------ | ------------- | ---------- | ------------ | --------- |
+| `effect` that copies one signal into another     | 0             | **5**      | 0            | **5**     |
+| `httpResource.value()` read without `hasValue()` | 1             | **5**      | 5            | 5         |
+
+The first reviewer cost Haiku the general bugs: it followed the Angular checklist and stopped there, and its recall on them fell from 0.73 to 0.33. v0.2.0 adds a second pass for general bugs. Haiku is back at 0.73 and finds the off-by-one in 5 of 5 runs. The kit adds about 15% to the cost of an Opus review.
+
+The limits: 5 runs per cell, so only large gaps mean anything. The v0.2.0 fixes were written after seeing the failures, so the rerun shows they work, not that they generalise. Both models still rarely find the `[innerHTML]` bug (about 1 run in 5). And the new Signal Forms rule didn't reach Haiku in the migration task, because Haiku never opened the reference that holds it.
+
 ## 30-second demo
 
 Recorded from real runs on 2026-11-20. Progress lines are left out, and `…` marks other cuts. The plugin install used a throwaway project and `--scope project`; the MCP server ran from the packed tarball because the npm package is not published yet.
