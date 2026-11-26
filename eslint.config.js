@@ -14,4 +14,9 @@ export default tseslint.config(
     files: ['examples/**/*.ts'],
     languageOptions: { globals: { ...globals.browser } },
   },
+  {
+    // The GIF recorder runs functions inside the page (Playwright's evaluate).
+    files: ['docs/demo/record-gif.mjs'],
+    languageOptions: { globals: { ...globals.browser } },
+  },
 );

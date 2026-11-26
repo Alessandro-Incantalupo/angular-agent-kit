@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Review replay</title>
+    <style>
+      :root {
+        --bg: #0d1117;
+        --pane: #161b22;
+        --bar: #21262d;
+        --line: #30363d;
+        --text: #e6edf3;
+        --muted: #8b949e;
+        --tool: #79c0ff;
+        --ok: #3fb950;
+        --miss: #f85149;
+        --mark: #d29922;
+        --mark-bg: #3b2e0a;
+        --mono: 'DejaVu Sans Mono', ui-monospace, Menlo, Consolas, monospace;
+        --sans: 'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font: 12px/17px var(--mono);
+      }
+      #stage {
+        position: relative;
+        width: 960px;
+        height: 560px;
+        margin: 0 auto;
+        padding: 10px 12px 12px;
+        background: var(--bg);
+        overflow: hidden;
+      }
+      #caption {
+        font: 12px/16px var(--sans);
+        color: var(--muted);
+        height: 34px;
+      }
+      #caption b {
+        color: var(--text);
+        font-weight: 600;
+      }
+      .panes {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        height: 494px;
+      }
+      .pane {
+        background: var(--pane);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        overflow: hidden;
+      }
+      .bar {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        background: var(--bar);
+        padding: 5px 10px;
+        font: 600 12px/16px var(--sans);
+      }
+      .bar .clock {
+        color: var(--muted);
+        font: 12px/16px var(--mono);
+        white-space: nowrap;
+      }
+      .body {
+        padding: 8px 10px;
+      }
+      .row {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-height: 17px;
+      }
+      .hidden {
+        visibility: hidden;
+      }
+      .cmd {
+        color: var(--muted);
+        white-space: pre;
+      }
+      .cmd .flag {
+        color: var(--text);
+      }
+      .prompt {
+        color: var(--text);
+      }
+      .tool b {
+        color: var(--tool);
+        font-weight: normal;
+      }
+      .result {
+        color: var(--muted);
+        padding-left: 14px;
+      }
+      .gap {
+        height: 8px;
+      }
+      .finding {
+        display: flex;
+        gap: 6px;
+        border-radius: 3px;
+      }
+      .finding .tag {
+        flex: none;
+        width: 22px;
+        text-align: center;
+        color: var(--muted);
+      }
+      .finding .text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .finding.b2 {
+        white-space: normal;
+      }
+      .finding.b2 .text {
+        white-space: normal;
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+      }
+      .finding.b2.lit {
+        background: var(--mark-bg);
+        outline: 1px solid var(--mark);
+      }
+      .finding.lit .tag {
+        color: var(--mark);
+        font-weight: bold;
+      }
+      .done {
+        color: var(--ok);
+      }
+      .grade {
+        margin-top: 6px;
+        padding-top: 6px;
+        border-top: 1px dashed var(--line);
+      }
+      .chips {
+        display: flex;
+        gap: 4px;
+        margin: 3px 0;
+      }
+      .chip {
+        width: 30px;
+        text-align: center;
+        border: 1px solid var(--line);
+        border-radius: 3px;
+        color: var(--muted);
+        line-height: 15px;
+      }
+      .chip.found {
+        background: #12361d;
+        border-color: var(--ok);
+        color: var(--text);
+      }
+      .chip.b2 {
+        font-weight: bold;
+      }
+      .chip.b2.found {
+        border-color: var(--mark);
+        background: var(--mark-bg);
+      }
+      .chip.b2:not(.found) {
+        border-color: var(--miss);
+        color: var(--miss);
+      }
+      .verdict.yes {
+        color: var(--mark);
+      }
+      .verdict.no {
+        color: var(--miss);
+      }
+      #end {
+        position: absolute;
+        inset: 44px 12px 12px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 26px 34px;
+        font: 15px/22px var(--sans);
+      }
+      #end h2 {
+        margin: 0 0 14px;
+        font-size: 17px;
+      }
+      #end table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      #end th,
+      #end td {
+        border-bottom: 1px solid var(--line);
+        padding: 7px 8px;
+        text-align: center;
+      }
+      #end th:first-child,
+      #end td:first-child {
+        text-align: left;
+      }
+      #end th {
+        color: var(--muted);
+        font-weight: normal;
+        font-size: 14px;
+      }
+      #end code {
+        font: 14px var(--mono);
+      }
+      #end .up {
+        color: var(--mark);
+        font-weight: bold;
+      }
+      #end p {
+        margin: 14px 0 0;
+      }
+      #end .muted {
+        color: var(--muted);
+        font-size: 14px;
+      }
+      #end a {
+        color: var(--tool);
+      }
+      #again {
+        position: absolute;
+        right: 22px;
+        bottom: 20px;
+        font: 13px var(--sans);
+        background: var(--bar);
+        color: var(--text);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 4px 10px;
+        cursor: pointer;
+      }
+      .capture #again {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage">
+      <div id="caption"></div>
+      <div class="panes" id="panes"></div>
+      <div id="end" class="hidden"></div>
+      <button id="again" class="hidden" type="button">Replay</button>
+    </div>
+    <script>
+      const DATA = /*DATA*/ null;
+      const capture = new URLSearchParams(location.search).has('capture');
+      if (capture) document.documentElement.classList.add('capture');
+
+      // --- Timeline (replay ms) ----------------------------------------------------------
+      const START = 1200; // the run starts here; earlier lines are the command and prompt
+      const STEP = 280; // between findings
+      const items = []; // { el, at, cls? }
+      const at = (el, ms, cls) => (items.push({ el, at: ms, cls }), el);
+      const h = (tag, cls, text) => {
+        const el = document.createElement(tag);
+        if (cls) el.className = cls;
+        if (text != null) el.textContent = text;
+        return el;
+      };
+
+      const [lead, ...rest] = DATA.caption.split('. ');
+      document.getElementById('caption').append(h('b', '', `${lead}.`), h('br'), rest.join('. '));
+
+      const panesEl = document.getElementById('panes');
+      const clocks = [];
+      let gradeAt = 0;
+      const doneTimes = DATA.panes.map(
+        (p) => START + p.durationMs * DATA.scale + p.findings.length * STEP + 300,
+      );
+      gradeAt = Math.max(...doneTimes) + 500;
+
+      for (const p of DATA.panes) {
+        const pane = h('section', 'pane');
+        const bar = h('div', 'bar');
+        const clock = h('span', 'clock', '0.0 s');
+        bar.append(h('span', '', p.title), clock);
+        clocks.push({ el: clock, p });
+        const body = h('div', 'body');
+        pane.append(bar, body);
+        panesEl.append(pane);
+
+        p.cmd.forEach((c, i) => {
+          const row = h('div', 'row cmd');
+          row.append(i === 0 ? '$ ' : '', h('span', 'flag', c));
+          body.append(at(row, 200));
+        });
+        body.append(at(h('div', 'row prompt', `> ${DATA.prompt}`), 700));
+        body.append(h('div', 'gap'));
+        for (const t of p.tools) {
+          const ms = START + t.at * DATA.scale;
+          const row = h('div', 'row tool');
+          row.append('● ', h('b', '', t.name), `(${t.arg})`);
+          body.append(at(row, ms));
+          if (t.result) body.append(at(h('div', 'row result', `└ ${t.result}`), ms + 150));
+        }
+        body.append(h('div', 'gap'));
+        const answerAt = START + p.durationMs * DATA.scale;
+        p.findings.forEach((f, i) => {
+          const row = h('div', `finding${f.bug === 'B2' ? ' b2' : ''}`);
+          row.append(h('span', 'tag', f.bug ?? ''), h('span', 'text', f.text));
+          body.append(at(row, answerAt + i * STEP));
+          if (f.bug === 'B2' || f.bug === 'B1') at(row, gradeAt, 'lit');
+        });
+        const end = answerAt + p.findings.length * STEP;
+        body.append(at(h('div', 'row done', `✓ ${p.done}`), end));
+
+        const grade = h('div', 'grade');
+        grade.append(h('div', 'row', `grader: ${p.graded}`));
+        const chips = h('div', 'chips');
+        for (const id of DATA.bugIds) {
+          const found = p.found.includes(id);
+          chips.append(h('span', `chip${found ? ' found' : ''}${id === 'B2' ? ' b2' : ''}`, id));
+        }
+        grade.append(chips);
+        const hasB2 = p.found.includes('B2');
+        grade.append(
+          h(
+            'div',
+            `row verdict ${hasB2 ? 'yes' : 'no'}`,
+            `${hasB2 ? '✓' : '✗'} B2 ${DATA.b2Label}`,
+          ),
+        );
+        body.append(at(grade, gradeAt));
+      }
+
+      // --- End frame: the results table --------------------------------------------------
+      const endEl = document.getElementById('end');
+      const endAt = gradeAt + 3400;
+      const DURATION = endAt + 6500;
+      endEl.append(h('h2', '', DATA.tableNote));
+      const table = h('table');
+      const head = h('tr');
+      for (const c of ['Planted bug', 'Haiku, no kit', 'Haiku, kit', 'Opus, no kit', 'Opus, kit'])
+        head.append(h('th', '', c));
+      table.append(head);
+      for (const r of DATA.table) {
+        const tr = h('tr');
+        const label = h('td');
+        // Labels keep bench/README.md's backticks as code.
+        label.append(`${r.id} `);
+        r.label.split(/(`[^`]+`)/).forEach((part) => {
+          label.append(part.startsWith('`') ? h('code', '', part.slice(1, -1)) : part);
+        });
+        tr.append(label);
+        r.cells.forEach((c, i) => {
+          const better = i % 2 === 1 && c.n > r.cells[i - 1].n;
+          tr.append(h('td', better ? 'up' : '', `${c.n} / ${c.of}`));
+        });
+        table.append(tr);
+      }
+      endEl.append(table, h('p', '', DATA.b2Line), h('p', 'muted', DATA.costLine));
+      const link = h('p', 'muted');
+      const a = h('a', '', DATA.link.replace(/^https:\/\//, '').replace(/#.*/, ''));
+      a.href = DATA.link;
+      link.append('Method and all results: ', a);
+      endEl.append(link);
+      at(endEl, endAt);
+      const again = document.getElementById('again');
+      at(again, DURATION - 500);
+
+      // --- Rendering --------------------------------------------------------------------
+      function seek(t) {
+        for (const it of items) {
+          if (it.cls) it.el.classList.toggle(it.cls, t >= it.at);
+          else it.el.classList.toggle('hidden', t < it.at);
+        }
+        for (const { el, p } of clocks) {
+          const real = Math.min(Math.max(0, t - START) / DATA.scale, p.durationMs);
+          el.textContent = `${(real / 1000).toFixed(1)} s`;
+        }
+      }
+      window.replay = { duration: DURATION, seek };
+      seek(0);
+      if (!capture) {
+        let t0 = performance.now();
+        const tick = (now) => {
+          const t = now - t0;
+          seek(t);
+          if (t < DURATION) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+        again.addEventListener('click', () => {
+          t0 = performance.now();
+          requestAnimationFrame(tick);
+        });
+      }
+    </script>
+  </body>
+</html>
