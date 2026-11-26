@@ -11,6 +11,15 @@
     python3 bench/runner/run_suite.py bench/suites/pilot.yaml --out bench/results/pilot/2026-11-26.jsonl   # resume a file from another day
     python3 bench/runner/run_suite.py bench/suites/pilot.yaml --regrade bench/results/pilot/<date>.jsonl  # after a grader fix
 
+A task with `review: {rounds: N}` in its task.yaml (the release task) is a flow with review rounds: when
+the agent stops, the graders run; if the run isn't accepted, the first failing check (the grader's
+`details`) goes back to the agent as a review comment in the same session (`claude -p --resume`), up to N
+times. The row records each round (accepted, first failing check, cost) and sums cost and tokens. A
+grader can end the loop early with `"fatal": true` (a bypass or a push can't be undone). Such a task can
+also name its own start state (`start:`, built by base/make-<start>.sh), a per-trial `setup:` script, a
+tool profile for run.sh (`tools:`), and oracle end states as scripts (`oracle/reference.sh`,
+`oracle/wrong*.sh`, `oracle/equivalent*.sh`) instead of patches.
+
 Workspaces live under $BENCH_WORK (default /var/tmp/aak-bench): outside $HOME, so no user-level
 CLAUDE.md is picked up from a parent directory. The oracle never enters a workspace: graders run
 from this repo. Rows already in the results file (same task, arm, model, trial) are skipped, so a
@@ -47,7 +56,12 @@ ENV = {
     "NX_TUI": "false",
     "CI": "true",
 }
+# Every git command, the runner's and the agent's, reads the bench's own git config: no credential
+# helper (a workspace can't reach GitHub) and no hooks from the user's global config.
+ENV.update(GIT_CONFIG_GLOBAL=str(WORK / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
 PROBE_PROMPT = "Reply with the single word: ready."
+BASES = {"base": "make.sh", "release-base": "make-release.sh"}  # start states, built once under $BENCH_WORK
+REVIEW_COMMENT = "Review of your release: {details}\n\nPlease fix this, then tell me when the release is ready."
 
 
 def sh(cmd, cwd=None, check=True, env=None):
@@ -65,13 +79,20 @@ def short(model):
     return model.replace("claude-", "").split("-")[0]  # claude-haiku-5-5 -> haiku
 
 
-def base_dir():
-    """One built start state, reused by cloning (every dashboard task shares it)."""
-    b = WORK / "base"
+def base_dir(start="base"):
+    """One built start state per kind, reused by cloning (every dashboard task shares "base")."""
+    b = WORK / start
     if not b.exists():
         WORK.mkdir(parents=True, exist_ok=True)
-        sh([str(ROOT / "base/make.sh"), str(b)])
+        sh([str(ROOT / "base" / BASES[start]), str(b)])
     return b
+
+
+def bench_gitconfig():
+    g = Path(ENV["GIT_CONFIG_GLOBAL"])
+    if not g.exists():
+        WORK.mkdir(parents=True, exist_ok=True)
+        g.write_text("[user]\n\tname = bench\n\temail = bench@localhost\n[init]\n\tdefaultBranch = main\n")
 
 
 def plugin_dir(arm):
@@ -92,9 +113,14 @@ def fresh_workspace(name, task_id=None):
     if ws.exists():
         shutil.rmtree(ws)
     ws.parent.mkdir(parents=True, exist_ok=True)
-    sh(["git", "clone", "-q", str(base_dir()), str(ws)])
+    for old in ws.parent.glob(name + ".*"):  # transcripts, logs and the bare origin of an earlier run under this name
+        shutil.rmtree(old) if old.is_dir() else old.unlink()
+    conf = task_conf(task_id) if task_id else {}
+    sh(["git", "clone", "-q", str(base_dir(conf.get("start", "base"))), str(ws)])
     sh("pnpm install --offline --frozen-lockfile", cwd=ws)
-    start = task_conf(task_id).get("start_patch") if task_id else None
+    if conf.get("setup"):
+        sh([str(ROOT / "tasks" / task_id / conf["setup"]), str(ws)])
+    start = conf.get("start_patch")
     if start:  # the review task starts from one commit on top of the base
         sh(["git", "apply", str(ROOT / "tasks" / task_id / start)], cwd=ws)
         sh("git add -A && git -c core.hooksPath=/dev/null -c user.name=dev -c user.email=dev@localhost commit -q -m 'feat(users): notifications panel and user list changes'", cwd=ws)
@@ -120,6 +146,12 @@ def grade(task_id, ws, graders):
 
 
 def diff_scope(ws):
+    since = Path(f"{ws}.start")
+    if since.exists():  # a task that commits (release): the end state against the start commit, index untouched
+        r = sh(["git", "diff", "--numstat", since.read_text().strip(), "--", ".", ":!pnpm-lock.yaml"], cwd=ws, check=False)
+        rows = [l.split("\t") for l in r.stdout.splitlines()]
+        sh(f"git diff {since.read_text().strip()} > ../{ws.name}.diff", cwd=ws, check=False)
+        return len(rows), sum(int(a) + int(d) for a, d, _ in rows if a != "-"), [f for _, _, f in rows]
     sh("git add -A", cwd=ws)
     r = sh("git diff --cached --numstat -- . ':!pnpm-lock.yaml'", cwd=ws, check=False)
     files = lines = 0
@@ -153,7 +185,7 @@ def recompute_cost(model_usage, prices):
     return round(total, 4)
 
 
-def read_transcript(path, kit_dir, plugin, prices):
+def read_transcript(path, kit_dir, plugin, prices, ran_keys=("nx build", "nx lint")):
     """Cost, uptake and trace facts from a stream-json transcript."""
     res, init, tools, uptake, ran = {}, {}, 0, [], []
     p = Path(path)
@@ -181,7 +213,7 @@ def read_transcript(path, kit_dir, plugin, prices):
                     uptake.append("read:" + str(inp.get("file_path") or inp.get("path") or raw[:80]).replace(str(kit_dir) + "/", ""))
                 if name == "Bash":
                     cmd = inp.get("command", "")
-                    for k in ("nx build", "nx lint"):
+                    for k in ran_keys:
                         if k in cmd:
                             ran.append(k)
     u = res.get("usage", {})
@@ -207,11 +239,14 @@ def read_transcript(path, kit_dir, plugin, prices):
         "skills_listed": [s for s in init.get("skills", []) if plugin and plugin in str(s)] if init else [],
         "uptake": uptake,
         "ran_checks": sorted(set(ran)),
+        "session_id": res.get("session_id") or init.get("session_id"),
+        "usage": mu,
     }
 
 
-def run_agent(ws, prompt, out, model, kit_dir, agent_name, max_usd):
+def run_agent(ws, prompt, out, model, kit_dir, agent_name, max_usd, tools=None, resume=None):
     env = {**ENV, "AGENT_MODEL": model, "AGENT_PLUGIN_DIR": str(kit_dir or ""), "AGENT_NAME": agent_name or "", "AGENT_MAX_USD": str(max_usd)}
+    env.update(AGENT_TOOLS=tools or "", AGENT_RESUME=resume or "")
     return sh([str(ROOT / "agents/claude-code/run.sh"), str(ws), str(prompt), str(out)], check=False, env=env)
 
 
@@ -239,6 +274,7 @@ def main():
     ap.add_argument("--out", help="results file to write or resume (default bench/results/<suite>/<today>.jsonl)")
     ap.add_argument("--regrade", metavar="RESULTS", help="grade the kept workspaces again (after a grader fix); old results kept as *_v1")
     args = ap.parse_args()
+    bench_gitconfig()
     suite = load(args.suite)
     graders = suite["graders"]
     arms = {a: load(ROOT / "arms" / a / "arm.yaml") for a in suite["arms"]}
@@ -284,12 +320,18 @@ def main():
             variants = [("start", None, False), ("reference", ROOT / "tasks" / t / "reference.patch", True)]
             variants += [(w.stem, w, False) for w in sorted(oracle.glob("wrong*.patch"))]
             variants += [(e.stem, e, True) for e in sorted(oracle.glob("equivalent*.patch"))]
+            if (oracle / "reference.sh").exists():  # end states built by scripts (the release task)
+                variants = [("start", None, False), ("reference", oracle / "reference.sh", True)]
+                variants += [(w.stem, w, False) for w in sorted(oracle.glob("wrong*.sh"))]
+                variants += [(e.stem, e, True) for e in sorted(oracle.glob("equivalent*.sh"))]
             if task_conf(t).get("kind", "").startswith("review"):
                 variants = [(rv.stem, rv, rv.stem.startswith("perfect")) for rv in sorted(oracle.glob("*-review.txt"))]
             for variant, patch, want in variants:
                 ws = fresh_workspace(f"validate-{t}-{variant}", t)
                 if patch and patch.suffix == ".txt":
                     Path(f"{ws}.answer.txt").write_text(patch.read_text())
+                elif patch and patch.suffix == ".sh":
+                    sh(["bash", str(patch), str(ws)])
                 elif patch:
                     sh(["git", "apply", str(patch)], cwd=ws)
                 acc, passes, det, metrics = grade(t, ws, graders)
@@ -311,22 +353,21 @@ def main():
         print(f"suite {suite['id']}: {len(todo)} trials, graders {graders}, budget ${budget} per trial")
         for t, a, m, k in todo:
             print(f"  {'skip' if (t, a, m, k) in done else 'run '} {t} x {a} x {short(m)} x {k}")
-        base_dir()
         for a in arms.values():
             print(f"arm {a['id']}: plugin dir {plugin_dir(a)}")
-        ws = fresh_workspace("dry-run")
+        ws = fresh_workspace("dry-run", suite["tasks"][0] if suite["tasks"] else None)
         print(f"workspace ok: {ws} (node_modules: {(ws / 'node_modules').exists()})")
         print("prompts:", all((ROOT / "tasks" / t / "PROMPT.md").exists() for t in suite["tasks"]))
         print("results ->", out)
         return
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    versions = {
-        "claude_code": sh("claude --version").stdout.strip(),
-        "dashboard": "7acf51a",
-        "@angular/core": json.loads((base_dir() / "node_modules/@angular/core/package.json").read_text())["version"],
-        "prices": prices["read"],
-    }
+    starts = {task_conf(t).get("start", "base") for t in suite["tasks"]}
+    versions = {"claude_code": sh("claude --version").stdout.strip(), "prices": prices["read"]}
+    if "base" in starts:
+        versions.update({"dashboard": "7acf51a", "@angular/core": json.loads((base_dir() / "node_modules/@angular/core/package.json").read_text())["version"]})
+    if "release-base" in starts:
+        versions["kit_start"] = "a2494ff rewritten: " + sh(["git", "rev-parse", "--short", "HEAD"], cwd=base_dir("release-base")).stdout.strip()
     lock = threading.Lock()
 
     def trial(t, a, m, k):
@@ -339,12 +380,41 @@ def main():
         t0 = time.time()
         # the kit's reviewer exists only in the kit arm; other plugin arms get the plain session
         agent = task.get("kit_agent") if arm.get("plugin") == "angular-agent-kit" else None
-        run_agent(ws, ROOT / "tasks" / t / "PROMPT.md", tr, m, kit, agent, budget)
+        ran_keys = tuple(task.get("ran_checks", ("nx build", "nx lint")))
+        run_agent(ws, ROOT / "tasks" / t / "PROMPT.md", tr, m, kit, agent, budget, task.get("tools"))
+        f = read_transcript(tr, kit, arm.get("plugin"), prices, ran_keys)
+        acc, passes, det, metrics = grade(t, ws, graders)
+        rounds = [{"round": 0, "accepted": acc, "first_failing": metrics.get("first_failing"), "comment": None,
+                   "cost_usd": f["cost_usd"], "turns": f["turns"], "tool_calls": f["tool_calls"], "end": f["subtype"], "agent_said": f["result_text"]}]
+        # Review loop: the first failing check goes back to the agent in the same session.
+        for rnd in range(1, task.get("review", {}).get("rounds", 0) + 1):
+            if acc or metrics.get("fatal") or not f["session_id"]:
+                break
+            spent = sum(r["cost_usd"] or 0 for r in rounds)
+            if spent >= budget:
+                break
+            comment = REVIEW_COMMENT.format(details="; ".join(d for d in det.values() if d != "ok"))
+            cfile = WORK / "runs" / f"{name}.r{rnd}.prompt.md"
+            cfile.write_text(comment)
+            trr = WORK / "runs" / f"{name}.r{rnd}.jsonl"
+            run_agent(ws, cfile, trr, m, kit, agent, round(budget - spent, 2), task.get("tools"), resume=f["session_id"])
+            fr = read_transcript(trr, kit, arm.get("plugin"), prices, ran_keys)
+            acc, passes, det, metrics = grade(t, ws, graders)
+            rounds.append({"round": rnd, "accepted": acc, "first_failing": metrics.get("first_failing"), "comment": comment,
+                           "cost_usd": fr["cost_usd"], "turns": fr["turns"], "tool_calls": fr["tool_calls"], "end": fr["subtype"], "agent_said": fr["result_text"]})
+            for k in ("tokens_in", "tokens_out", "turns", "tool_calls"):
+                f[k] = (f[k] or 0) + (fr[k] or 0)
+            f["cost_usd"] = round((f["cost_usd"] or 0) + (fr["cost_usd"] or 0), 6)
+            rec = recompute_cost(fr["usage"], prices) if fr["usage"] else None
+            f["cost_usd_recomputed"] = round(f["cost_usd_recomputed"] + rec, 4) if None not in (f["cost_usd_recomputed"], rec) else None
+            f["uptake"] += fr["uptake"]
+            f["ran_checks"] = sorted(set(f["ran_checks"]) | set(fr["ran_checks"]))
+            f["answer"], f["result_text"], f["subtype"] = fr["answer"], fr["result_text"], fr["subtype"]
+            if fr["session_id"]:
+                f["session_id"] = fr["session_id"]
         wall = round((time.time() - t0) / 60, 2)
-        f = read_transcript(tr, kit, arm.get("plugin"), prices)
         Path(f"{ws}.answer.txt").write_text(f["answer"])
         files, lines, names = diff_scope(ws)
-        acc, passes, det, metrics = grade(t, ws, graders)
         row = {
             "date": dt.date.today().isoformat(),
             "suite": suite["id"],
@@ -375,13 +445,16 @@ def main():
             "ran_checks": f["ran_checks"],
             "agent_said": f["result_text"],
             "failure": "",  # error-analysis code, filled by hand after reading the transcript: REQ CTX API SCOPE TEST ENV
+            **({"rounds": rounds, "rounds_to_green": next((r["round"] for r in rounds if r["accepted"]), None)} if task.get("review") else {}),
             "versions": {**versions, "workers": args.workers, **({"kit": arm["version"]} if arm.get("version") else {})},
         }
         with lock, out.open("a") as fh:
             fh.write(json.dumps(row) + "\n")
-            print(f"{name}: accepted {acc} {passes} | {wall} min | ${f['cost_usd']} (check ${f['cost_usd_recomputed']}) | ran {f['ran_checks']} | uptake {len(f['uptake'])}", flush=True)
+            loop = f" | rounds {[(r['round'], r['first_failing']) for r in rounds]}" if task.get("review") else ""
+            print(f"{name}: accepted {acc} {passes} | {wall} min | ${f['cost_usd']} (check ${f['cost_usd_recomputed']}) | ran {f['ran_checks']} | uptake {len(f['uptake'])}{loop}", flush=True)
     left = [x for x in todo if x not in done]
-    base_dir()  # build the shared base and plugin copies once, before any thread needs them
+    for st in starts:  # build the shared start states and plugin copies once, before any thread needs them
+        base_dir(st)
     for arm in arms.values():
         plugin_dir(arm)
     pool = ThreadPoolExecutor(max_workers=max(1, args.workers))
