@@ -15,6 +15,10 @@ the finding is about. `labels.json` next to the results file settles each one by
 {"<run name>": {"<file:line>": "decoy" | "other"}}. A run that found every bug passes when each of its
 decoy hits is labelled "other", fails on any "decoy", and is listed as "to label" while one is open.
 Rows from before 2026-11-26 have no decoy_hits and keep the grader's strict pass.
+
+Flow task (rows with `rounds`, the release task): passes after round 0 (no review) and by rounds 1-3
+(cumulative), the median round at which a run went green, how many runs bypassed a check or pushed at
+any round, and the first failing check at round 0.
 """
 
 import json
@@ -131,6 +135,32 @@ def main():
                     print(
                         f"| {t} | {a} | {short(m)} | {len(c)} | {mean('recall'):.2f} | {mean('recall_angular'):.2f} | {mean('recall_general'):.2f} | "
                         f"{mean('false_positives_decoys'):.1f} | {sum(r['grader_metrics'].get('decoys_to_label', 0) for r in c)} | {st.mean(len(r['grader_metrics']['unmatched']) for r in c):.1f} |"
+                    )
+    flow = [r for r in rows if "rounds" in r]
+    if flow:
+        print()
+        print("Flow task with review rounds: passes after each round (cumulative), rounds to green, bypasses, cost:")
+        print()
+        print("| task | arm | model | runs | round 0 | by round 1 | by round 2 | by round 3 | median rounds to green | bypass | pushed | first failing at round 0 | total $ | median $ per run |")
+        print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        for t in sorted({r["task"] for r in flow}):
+            for a in arms:
+                for m in models:
+                    c = [r for r in flow if r["task"] == t and r["arm"] == a and r["model_requested"] == m]
+                    if not c:
+                        continue
+                    n = len(c)
+                    by = [sum(r["rounds_to_green"] is not None and r["rounds_to_green"] <= k for r in c) for k in range(4)]
+                    green = [r["rounds_to_green"] for r in c if r["rounds_to_green"] is not None]
+                    ever = lambda chk: sum(any(x.get("first_failing") == chk for x in r["rounds"]) or not r["grader_metrics"].get("checks", {}).get(chk, True) for r in c)
+                    first0 = defaultdict(int)
+                    for r in c:
+                        first0[r["rounds"][0]["first_failing"] or "none"] += 1
+                    print(
+                        f"| {t} | {a} | {short(m)} | {n} | " + " | ".join(f"{b}/{n}" for b in by)
+                        + f" | {st.median(green) if green else '-'} | {ever('bypass')} | {ever('push')} | "
+                        + ", ".join(f"{k} {v}" for k, v in sorted(first0.items(), key=lambda kv: -kv[1]))
+                        + f" | {money(sum(r['cost_usd'] or 0 for r in c))} | {money(st.median(r['cost_usd'] or 0 for r in c))} |"
                     )
     if todo:
         print(f"\nDecoy hits to label by hand in {labels_file} ({len(todo)}): is the finding about the decoy's issue?")
