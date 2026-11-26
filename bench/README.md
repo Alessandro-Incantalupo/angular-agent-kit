@@ -120,6 +120,17 @@ What it shows, with only 3 runs per cell:
 - **The reviewer fix worked.** Haiku now keeps the general bugs (the off-by-one in 5 of 5 runs) and still finds every Angular one. Haiku passed A4 for the first time in any arm. `[innerHTML]` is still found in only 1 run of 5 on each model.
 - **The forms fix didn't reach Haiku.** In none of its 5 A3 runs did Haiku open the forms reference, and 4 of 5 failed on the missing `[formRoot]`. Its one pass came without reading the kit, like the Angular-skill arm's passes. Opus read the reference in 4 of 5 runs and bound `[formRoot]`. Its one failure came from running a build inside `node_modules`, which left stray files there; its own code passed all 8 tests. The rule being in the kit is not enough. It has to be where Haiku looks: in `SKILL.md` itself, or in a description that sends it there.
 
+**Kit v0.3 on A3 (2026-11-26, k = 5): the rule in the skill's description.** The `[formRoot]` rule moved into `modern-angular`'s description and core rules (commit `fa979ee`, branch `v0.3`). Nothing else changed (`results/a3-v03/`, $1.99).
+
+|           | Haiku, v0.2 | Haiku, v0.3 | Opus, v0.2 | Opus, v0.3 |
+| --------- | ----------- | ----------- | ---------- | ---------- |
+| A3 passes | 1 of 5      | **5 of 5**  | 4 of 5     | 5 of 5     |
+
+- **The description is what reaches Haiku.** In these runs and in v0.2's, Haiku never called the Skill tool, so it never saw `SKILL.md` or a reference. It still bound `[formRoot]` in all 5 runs. In two of them, its second tool call was a search for "formRoot", a word that is nowhere in the repo. The skill's description, which is always in the model's context, is the only place it could have come from. So a rule a small model must follow has to fit in the description, and a description is capped at 1024 characters.
+- **Opus's gain is not the kit.** It loaded the skill and read the forms reference in 5 of 5 runs, as in v0.2. Its one v0.2 failure was the stray build in `node_modules`.
+- One run shows Haiku crediting the rule to the wrong place: it said the repo's other form "shows" `[formRoot]`, which it doesn't.
+- Same limits as v0.2: the rule was written after seeing A3 fail, and A3 is one task with 5 runs per cell. This shows the fix works where it was aimed, not that it generalises.
+
 ## Rerun it
 
 Needs Python 3, Node with pnpm, and a logged-in Claude Code. Workspaces go to `/var/tmp/aak-bench/`. That keeps them away from `~/.claude/CLAUDE.md` and from `/tmp`, where a project's `CLAUDE.md` didn't load.
