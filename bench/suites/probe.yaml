@@ -1,7 +1,7 @@
 id: probe
-question: Does each arm see what it claims to - the kit arm the plugin with no errors, the none arm no plugin?
+question: Does each arm see what it claims to - each plugin arm its plugin with no errors, the none arm no plugin?
 tasks: []
-arms: [none, kit]
+arms: [none, kit, angular-skills]
 models: [claude-haiku-5-5]
 agent: claude-code
 graders: {}

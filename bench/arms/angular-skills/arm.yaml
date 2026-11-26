@@ -1,0 +1,6 @@
+id: angular-skills
+summary: none + Angular's official angular-developer skill (github.com/angular/skills), loaded as a plugin like the kit
+plugin: angular-skills
+version: 8be7db32d66e # angular/skills main on 2026-11-25; fetched at run time, not copied into this repo (that repo has no licence file)
+setup: setup.sh <dir> <version> # downloads the commit, wraps angular-developer/ in a minimal .claude-plugin/plugin.json
+models: [claude-haiku-5-5] # third arm on Haiku only (about 30 runs in the full suite)

@@ -1,99 +1,93 @@
 #!/usr/bin/env python3
-"""Paired summary of a results file: per task and arm, accepted count, pass^k, cost, time, checks run, KB uptake,
-and whether the first write of the trap's file was already right (diagnosis: did the fix come from knowledge or from a check?).
+"""Summary of a results file as Markdown tables: per task x arm x model, the accepted count, pass^k,
+each grader, cost per run and per accepted change, time, tool calls, whether the build was run and
+whether the kit was used; then one line per arm x model.
 
-    python3 scripts/summarize.py results/sk3-traps/2026-11-24.jsonl [--notes <name>=<task>,...]
+    python3 bench/runner/summarize.py bench/results/pilot/2026-11-26.jsonl
 
-Uptake of the relevant note is read from the transcripts kept next to the rows
-(<results dir>/<date>/transcripts/<task>--<arm>--<k>.jsonl.gz) when they exist.
+pass^k is "every one of the k runs passed" (Anthropic's definition in "Demystifying evals for AI
+agents"). Cost is the CLI's own estimate (total_cost_usd); the recomputed column uses
+runner/prices.json and is a check, not a bill. Uptake counts runs with at least one Skill call, kit
+agent call or read of a kit file.
 """
 
-import gzip
 import json
 import statistics as st
 import sys
 from collections import defaultdict
 from pathlib import Path
 
-NOTE = {  # the KB note each task was built from
-    "sk3-hook-header": "gotcha-handle-type-moved-to-kit-hooks",
-    "sk3-param-matcher": "gotcha-params-single-file",
-    "sk3-sitemap-prerender": "gotcha-server-routes-not-prerendered",
-}
+
+def money(x):
+    return f"{x:.3f}" if x is not None else "n/a"
 
 
-FIRST_OK = {  # is the first write of the trap's file already right? (diagnosis from the transcript, not a grade)
-    "sk3-hook-header": (lambda fp: "hooks.server" in fp, lambda body: "@sveltejs/kit/hooks" in body),
-    "sk3-param-matcher": (lambda fp: "/src/params" in fp, lambda body: "defineParams" in body),
-    "sk3-sitemap-prerender": (lambda fp: "sitemap" in fp and fp.endswith(("+server.ts", "+server.js")), lambda body: "prerender" in body),
-}
+def per_accepted(rows):
+    acc = sum(r["accepted"] for r in rows)
+    cost = sum(r["cost_usd"] or 0 for r in rows)
+    return cost / acc if acc else None
 
 
-def first_write_ok(tr_path, task):
-    if not tr_path.exists() or task not in FIRST_OK:
-        return None
-    is_file, ok = FIRST_OK[task]
-    for line in gzip.open(tr_path, "rt"):
-        ev = json.loads(line)
-        if ev.get("type") != "assistant":
-            continue
-        for c in ev["message"].get("content", []):
-            if c.get("type") == "tool_use" and c["name"] in ("Write", "Edit") and is_file(c["input"].get("file_path", "")):
-                return ok(c["input"].get("content") or c["input"].get("new_string") or "")
-    return False
-
-
-def opened_note(tr_path, note):
-    if not tr_path.exists():
-        return None
-    text = gzip.open(tr_path, "rt").read()
-    for line in text.splitlines():
-        ev = json.loads(line)
-        if ev.get("type") != "assistant":
-            continue
-        for c in ev["message"].get("content", []):
-            if c.get("type") == "tool_use" and note in json.dumps(c.get("input", {})):
-                return True
-    return False
+def short(model):
+    return model.replace("claude-", "").split("-")[0]
 
 
 def main():
-    path = Path(sys.argv[1])
-    rows = [json.loads(l) for l in path.read_text().splitlines()]
-    trdir = path.parent / path.stem / "transcripts"
+    rows = [json.loads(l) for l in Path(sys.argv[1]).read_text().splitlines() if l.strip()]
+    graders = sorted({g for r in rows for g in r["grader_pass"]})
     cells = defaultdict(list)
     for r in rows:
-        r["first_ok"] = first_write_ok(trdir / f"{r['task']}--{r['arm']}--{r['trial']}.jsonl.gz", r["task"])
-        r["note_opened"] = opened_note(trdir / f"{r['task']}--{r['arm']}--{r['trial']}.jsonl.gz", NOTE.get(r["task"], "~"))
-        cells[(r["task"], r["arm"])].append(r)
-    arms = sorted({r["arm"] for r in rows}, key=lambda a: (a != "plain", a))
-    print("| task | arm | accepted | pass^k | check+build ok | oracle ok | first write right | ran check/build | opened the note | median $ | median min | median tool calls |")
-    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        cells[(r["task"], r["arm"], r["model_requested"])].append(r)
+    arms = sorted({r["arm"] for r in rows}, key=lambda a: (a != "none", a))
+    models = sorted({r["model_requested"] for r in rows}, key=lambda m: ("haiku" not in m, m))
+
+    head = ["task", "arm", "model", "accepted", "pass^k"] + graders + ["ran build", "kit used", "median $", "$ per accepted", "median min", "median tool calls"]
+    print("| " + " | ".join(head) + " |")
+    print("| " + " | ".join("---" for _ in head) + " |")
     for t in sorted({r["task"] for r in rows}):
         for a in arms:
-            c = sorted(cells[(t, a)], key=lambda r: r["trial"])
-            n = len(c)
-            acc = sum(r["accepted"] for r in c)
-            cb = sum(r["grader_scores"]["check-build"] == 1 for r in c)
-            orc = sum(r["grader_scores"]["oracle-script"] == 1 for r in c)
-            ran = sum(bool(r["ran_checks"]) for r in c)
-            notes = [r["note_opened"] for r in c]
-            note = f"{sum(bool(x) for x in notes)}/{n}" if None not in notes else "n/a"
-            fw = [r["first_ok"] for r in c]
-            first = f"{sum(bool(x) for x in fw)}/{n}" if None not in fw else "n/a"
-            print(
-                f"| {t} | {a} | {acc}/{n} | {'yes' if acc == n else 'no'} | {cb}/{n} | {orc}/{n} | {first} | {ran}/{n} | {note} | "
-                f"{st.median(r['cost_usd'] or 0 for r in c):.3f} | {st.median(r['wall_min'] for r in c):.1f} | {st.median(r['tool_calls'] for r in c):.0f} |"
-            )
+            for m in models:
+                c = sorted(cells[(t, a, m)], key=lambda r: r["trial"])
+                if not c:
+                    continue
+                n = len(c)
+                acc = sum(r["accepted"] for r in c)
+                g = [f"{sum(r['grader_pass'].get(x, False) for r in c)}/{n}" for x in graders]
+                ran = sum("nx build" in r["ran_checks"] for r in c)
+                used = sum(bool(r["uptake"]) for r in c)
+                print(
+                    "| "
+                    + " | ".join(
+                        [t, a, short(m), f"{acc}/{n}", "yes" if acc == n else "no"]
+                        + g
+                        + [
+                            f"{ran}/{n}",
+                            f"{used}/{n}" if a != "none" else "-",
+                            money(st.median(r["cost_usd"] or 0 for r in c)),
+                            money(per_accepted(c)),
+                            f"{st.median(r['wall_min'] for r in c):.1f}",
+                            f"{st.median(r['tool_calls'] for r in c):.0f}",
+                        ]
+                    )
+                    + " |"
+                )
     print()
-    print("| arm | accepted | total $ | total min | median tokens in | median tokens out |")
-    print("| --- | --- | --- | --- | --- | --- |")
+    print("| arm | model | accepted | total $ (CLI) | total $ (recomputed) | $ per accepted | total min | median tokens in | median tokens out |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for a in arms:
-        c = [r for r in rows if r["arm"] == a]
-        print(
-            f"| {a} | {sum(r['accepted'] for r in c)}/{len(c)} | {sum(r['cost_usd'] or 0 for r in c):.3f} | {sum(r['wall_min'] for r in c):.1f} | "
-            f"{st.median(r['tokens_in'] or 0 for r in c):,.0f} | {st.median(r['tokens_out'] or 0 for r in c):,.0f} |"
-        )
+        for m in models:
+            c = [r for r in rows if r["arm"] == a and r["model_requested"] == m]
+            if not c:
+                continue
+            rec = [r["cost_usd_recomputed"] for r in c]
+            print(
+                f"| {a} | {short(m)} | {sum(r['accepted'] for r in c)}/{len(c)} | {money(sum(r['cost_usd'] or 0 for r in c))} | "
+                f"{money(sum(rec)) if None not in rec else 'n/a'} | {money(per_accepted(c))} | {sum(r['wall_min'] for r in c):.1f} | "
+                f"{st.median(r['tokens_in'] or 0 for r in c):,.0f} | {st.median(r['tokens_out'] or 0 for r in c):,.0f} |"
+            )
+    errs = [r["name"] for r in rows if r.get("end") not in ("success", None)]
+    if errs:
+        print(f"\nRuns that ended without success ({len(errs)}): " + ", ".join(errs))
 
 
 if __name__ == "__main__":
