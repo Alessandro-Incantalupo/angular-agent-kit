@@ -15,7 +15,9 @@ Claude Code got the same Angular 22 tasks with and without the kit, on Haiku 5.5
 
 The first reviewer cost Haiku the general bugs: it followed the Angular checklist and stopped there, and its recall on them fell from 0.73 to 0.33. v0.2.0 adds a second pass for general bugs. Haiku is back at 0.73 and finds the off-by-one in 5 of 5 runs. The kit adds about 15% to the cost of an Opus review.
 
-The limits: 5 runs per cell, so only large gaps mean anything. The v0.2.0 fixes were written after seeing the failures, so the rerun shows they work, not that they generalise. Both models still rarely find the `[innerHTML]` bug (about 1 run in 5). And the new Signal Forms rule didn't reach Haiku in the migration task, because Haiku never opened the reference that holds it.
+Where a rule sits matters as much as the rule. In the Signal Forms migration, Haiku passed 1 run in 5 while the `[formRoot]` rule sat in a reference file, because Haiku never loads the skill. With the rule in the skill's description, which is always in its context, it passed 5 of 5.
+
+The limits: 5 runs per cell, so only large gaps mean anything. The fixes in v0.2.0 and v0.3 were written after seeing the failures, so the reruns show they work, not that they generalise. Both models still rarely find the `[innerHTML]` bug (about 1 run in 5).
 
 ## 30-second demo
 
