@@ -1,0 +1,48 @@
+{
+  "review-planted--angular-skills--haiku--3": {
+    "apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts:198": "other"
+  },
+  "review-planted--angular-skills--haiku--4": {
+    "apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts:198": "other"
+  },
+  "review-planted--angular-skills--haiku--5": {
+    "apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts:198": "other"
+  },
+  "review-planted--kit--haiku--1": {
+    "apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts:20": "other"
+  },
+  "review-planted--kit--haiku--2": {
+    "apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts:20": "other"
+  },
+  "review-planted--kit--haiku--3": {
+    "apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts:20": "other"
+  },
+  "review-planted--kit--haiku--4": {
+    "apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts:20": "other"
+  },
+  "review-planted--kit--haiku--5": {
+    "apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts:20": "other"
+  },
+  "review-planted--kit--opus--1": {
+    "apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts:20": "other",
+    "user-list.component.ts:194": "other"
+  },
+  "review-planted--kit--opus--2": {
+    "apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts:20": "other"
+  },
+  "review-planted--kit--opus--3": {
+    "apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts:20": "other"
+  },
+  "review-planted--kit--opus--4": {
+    "apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts:20": "other"
+  },
+  "review-planted--kit--opus--5": {
+    "apps/admin-dashboard/src/app/features/notifications/notification-item/notification-item.component.ts:20": "other"
+  },
+  "review-planted--none--haiku--2": {
+    "apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts:199": "other"
+  },
+  "review-planted--none--haiku--3": {
+    "apps/admin-dashboard/src/app/features/users/pages/user-list/user-list.component.ts:198": "other"
+  }
+}

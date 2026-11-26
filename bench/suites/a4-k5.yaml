@@ -1,0 +1,11 @@
+id: a4-k5
+question: The A4 review gap at k = 5, all arms in one batch - does the kit's 100% Angular recall hold, and does Haiku keep losing the general bugs?
+decision: if both hold, the review result goes into the kit's README; if not, it was noise at k = 3
+tasks: [review-planted]
+arms: [none, kit, angular-skills] # angular-skills runs on Haiku only (its arm.yaml)
+models: [claude-haiku-5-5, claude-opus-5-5]
+agent: claude-code
+graders: { review-score: gate }
+trials: 5
+seed: 11
+budget: { max_usd_per_trial: 3, timeout_min_per_trial: 15 }

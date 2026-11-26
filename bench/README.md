@@ -90,7 +90,24 @@ What it shows, with only 3 runs per cell:
 - **Uptake:** the kit's reviewer opened the kit's review checklist in all 6 review runs. In A3, Opus opened the forms reference in 3 of 3 runs, and Haiku in 1 of 3.
 - One harness bug, fixed and rerun: the first Angular-skill review runs were started with the kit's reviewer agent, which that arm doesn't have. The rows are kept in `2026-11-26.harness-bug.jsonl`.
 
-Next: k = 5 on A4, and a kit version that covers `[formRoot]` (tested as a new tag, never by changing `v0.1.0`).
+**A4 again at k = 5, all arms in one batch (2026-11-26).** 25 runs on 3 workers in 6 minutes, $3.26 (`results/a4-k5/`). How many of 5 runs found each bug:
+
+| Bug                                                            | Haiku, none | Haiku, kit | Haiku, Angular skill | Opus, none | Opus, kit |
+| -------------------------------------------------------------- | ----------- | ---------- | -------------------- | ---------- | --------- |
+| B1 `httpResource.value()` read in the error state              | 1           | **5**      | 0                    | 5          | 5         |
+| B2 `effect` copying one signal into another                    | 0           | **5**      | 4                    | 0          | **5**     |
+| B3-B5 `track $index`, no teardown, plain field in `setTimeout` | 5           | 5          | 5                    | 5          | 5         |
+| B6 off-by-one in the page label (general)                      | 5           | **1**      | 3                    | 5          | 5         |
+| B7 `[innerHTML]` with user text (general)                      | 1           | 0          | 0                    | 2          | 1         |
+| B8 self-delete check by reference (general)                    | 5           | 4          | 5                    | 5          | 5         |
+| Passes (all 8, no decoy)                                       | 0           | 0          | 0                    | 0          | 1         |
+
+- **The k = 3 result held.** Without the kit, no run on either model flagged the effect that copies a signal (0 of 10). With the kit, all 10 did. Haiku with the kit also caught the unguarded `value()` in every run (1 of 5 without).
+- **So did the cost:** with the kit, Haiku found the off-by-one once in 5 runs, against 5 of 5 without it.
+- **Passing all 8 is rare in every arm**, mostly because of B7: the `[innerHTML]` bug was found in 5 of 25 runs. Recall per bug says more than the pass count here.
+- **Decoys:** every decoy hit was a `modernize` note on D3 (the maintainer's ruling, above) or a remark about the CSV `data:` URL's length near D1. One D1 hit was the line "these hunks have no findings", which the grader read as a finding. All are labelled "other" in `labels.json`.
+
+**Kit v0.2 (in progress).** The rule for `[formRoot]` on Signal Forms, and a second pass in the reviewer for general bugs. Both were written after seeing these failures, so A3 and A4 can't show whether they work. That needs a task neither version was tuned on, such as OWASP Juice Shop's own migration to Signal Forms (a merged PR, with its own tests).
 
 ## Rerun it
 
