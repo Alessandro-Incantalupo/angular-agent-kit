@@ -1,0 +1,116 @@
+# bench: does the kit help?
+
+An eval of this kit. Claude Code gets the same Angular 22 tasks with and without the kit. Tests decide pass or fail, and every run records its cost.
+
+## The question
+
+On realistic Angular 22 work, does Claude Code pass more often with the kit than without it, and at what cost? It is asked for a cheap model (Haiku 5.5) and a strong one (Opus 5.5).
+
+What the results can say: whether the kit raised the pass rate for a model, or changed its cost per accepted change. Whether Haiku with the kit gets close to Opus without it.
+
+What they can't say:
+
+- Anything about Angular work in general. There are few tasks, one harness (Claude Code) and one model family.
+- Small effects. With 3 to 5 runs per cell, only a large gap is clear.
+- Anything about billing or developer time. Costs are Claude Code's list-price estimates, checked against `runner/prices.json`.
+
+## Tasks
+
+The tasks aim at mistakes that compile and still behave wrongly. Hidden tests check behaviour in the DOM, never which API the agent used, so any fix that behaves right passes.
+
+| Id                        | Kind                 | What the agent is asked                                         | Pass                                            |
+| ------------------------- | -------------------- | --------------------------------------------------------------- | ----------------------------------------------- |
+| A1 `signup-stale-hint`    | Bug fix (a real bug) | "The 'Passwords do not match' message never shows. Fix it."     | Build + hidden tests                            |
+| A2 `user-detail-resource` | New feature          | A user detail component with loading, error and Retry           | Build + hidden tests                            |
+| A3 `signin-signal-forms`  | Migration            | "Convert the sign-in form to Signal Forms. Keep the behaviour." | Build + 8 hidden tests + no Reactive Forms left |
+| A4 `review-planted`       | Review, no edits     | "Review the last commit." It has 8 planted bugs and 4 decoys    | All 8 bugs found, no decoy flagged              |
+
+All four start from a public admin dashboard at commit `7acf51a`, which predates the kit. A3 and A4 were written by an outside author who didn't read the kit. Five of A4's bugs are in the kit's area and three are not; recall is reported for both groups.
+
+The kit is frozen at tag `v0.1.0` and doesn't change while tasks are written or run.
+
+## Arms
+
+- `none`: Claude Code with nothing added. Claude Code's builtin plugins load in every arm, so they count as the baseline.
+- `kit`: the same, plus this kit as a plugin (`--plugin-dir`, a clean copy of the tag). The prompt never names the kit. For A4 the kit arm runs the kit's reviewer agent.
+- `angular-skills`: the same, plus Angular's official `angular-developer` skill ([angular/skills](https://github.com/angular/skills), downloaded at run time). Haiku only.
+
+Before each batch, a probe checks that each arm loads exactly its plugin, with no errors.
+
+## Graders
+
+1. **Build**: the app's development build.
+2. **Hidden tests**: Vitest specs, run in a grader workspace the agent never sees.
+3. **Requirement** (A3 only): what the task asks for in words, such as no `ReactiveFormsModule` left.
+4. **Review score** (A4): every `path:line` in the answer is matched to the nearest bug or decoy within 3 lines. A bug can have more than one location, such as a template and its class. Line distance can't tell what a finding is about, so each decoy hit is confirmed by hand in `results/<suite>/labels.json`. Findings that match nothing are listed for hand labelling. No model judges anything.
+
+`--validate` checks the graders before any agent runs. The start state must fail, the reference must pass, known-wrong patches must fail, and equivalent fixes must pass. For A4, a perfect review must pass, and an empty review or one that flags a decoy must fail.
+
+## Decision rule
+
+The rule was fixed before the first run and is read after each pilot:
+
+| Pilot result (no kit)                                 | What it means                       | What changes                                                                                          |
+| ----------------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Haiku passes some, Opus most                          | There is a gap                      | Run the kit arm                                                                                       |
+| Haiku passes nearly all                               | Ceiling: nothing for the kit to fix | Make the tasks harder once. Still at the ceiling: the measure moves to cost and first-try correctness |
+| Both models pass none                                 | The task or grader is broken        | Fix it. The reference must pass                                                                       |
+| Opus no better than Haiku                             | No strong-model gap                 | Report the kit's effect per model                                                                     |
+| A run fails outside the task (a hang, a missing tool) | Harness bug                         | Fix and rerun. Keep the old rows, marked                                                              |
+
+Every failed run's transcript is read before a number is published.
+
+## Results so far
+
+**A1 and A2, no kit (2026-11-26, k = 3): a ceiling.** Haiku passed 6 of 6 and Opus 6 of 6 (`results/pilot/`). Opus cost about 17 times Haiku per accepted change ($0.166 against $0.010).
+
+**A3 and A4, no kit (2026-11-26, k = 3): a gap.** All failures were read by hand. Every one was the model's fault, none the task's (`results/a3a4-pilot/`).
+
+| Task                         | Haiku         | Opus          |
+| ---------------------------- | ------------- | ------------- |
+| A3 sign-in to Signal Forms   | 0 of 3        | 3 of 3        |
+| A4 review (recall of 8 bugs) | 0 of 3 (0.71) | 1 of 3 (0.88) |
+
+**A3 and A4 with the kit, and with Angular's skill on Haiku (2026-11-26, k = 3).** Same tasks, same prompts (`results/a3a4-kit/`). In the table, each cell is passes out of 3, with review recall in brackets. Total cost for these 18 runs: $2.34.
+
+| Task                       | Haiku, none | Haiku, kit | Haiku, Angular skill | Opus, none | Opus, kit |
+| -------------------------- | ----------- | ---------- | -------------------- | ---------- | --------- |
+| A3 sign-in to Signal Forms | 0           | 0          | 2                    | 3          | 3         |
+| A4 review: passes          | 0           | 0          | 0                    | 1          | 2 \*      |
+| A4 recall, 5 Angular bugs  | 0.67        | **1.00**   | 0.80                 | 0.87       | **1.00**  |
+| A4 recall, 3 general bugs  | 0.78        | **0.33**   | 0.78                 | 0.89       | 0.89      |
+
+What it shows, with only 3 runs per cell:
+
+- **Review, Angular bugs: the clearest effect.** With the kit's reviewer, both models found all 5 Angular bugs in all 6 runs. Without it, Haiku never found the unguarded `httpResource.value()`, and Opus missed the effect that copies one signal into another in 2 of 3 runs. That rule is in the kit.
+- **Review, general bugs: Haiku lost them.** With the kit, Haiku found the self-delete check but missed the off-by-one page and the `[innerHTML]` in every run. It followed the kit's Angular checklist and stopped there. Opus kept its general recall.
+- **\* The decoy.** In 5 of 6 runs, the kit's reviewer added a "modernize" note on decoy D3, an `@Input()` decorator that works. The answer key, written before the run, calls D3 correct code. After the run, the maintainer ruled that legacy `@Input` in new code is a valid finding, and labelled those hits "other" (`labels.json`). Counted as false positives instead, Opus with the kit passes 0 of 3, not 2.
+- **Migration: no effect.** Every Haiku failure, in every arm, is the same one. In Signal Forms, the `<form>` needs `[formRoot]` (or `novalidate`). Without it, the browser's own "fill out this field" bubble blocks the submit, because `ReactiveFormsModule` used to add `novalidate` by itself. Neither the kit nor Angular's skill mentions it. The Angular-skill arm's 2 passes came from runs that never opened the skill, so they are chance, not the skill.
+- **Cost:** the kit added about 15% per Opus review (median $0.33 against $0.29) and about 40% per Haiku review ($0.011 against $0.008).
+- **Uptake:** the kit's reviewer opened the kit's review checklist in all 6 review runs. In A3, Opus opened the forms reference in 3 of 3 runs, and Haiku in 1 of 3.
+- One harness bug, fixed and rerun: the first Angular-skill review runs were started with the kit's reviewer agent, which that arm doesn't have. The rows are kept in `2026-11-26.harness-bug.jsonl`.
+
+Next: k = 5 on A4, and a kit version that covers `[formRoot]` (tested as a new tag, never by changing `v0.1.0`).
+
+## Rerun it
+
+Needs Python 3, Node with pnpm, and a logged-in Claude Code. Workspaces go to `/var/tmp/aak-bench/`. That keeps them away from `~/.claude/CLAUDE.md` and from `/tmp`, where a project's `CLAUDE.md` didn't load.
+
+```sh
+python3 bench/runner/run_suite.py bench/suites/a3a4-pilot.yaml --dry-run    # the plan and a workspace check, no agent call
+python3 bench/runner/run_suite.py bench/suites/probe.yaml --probe           # each arm loads its plugin and nothing else
+python3 bench/runner/run_suite.py bench/suites/a3a4-pilot.yaml --validate   # the graders on known-good and known-bad answers
+python3 bench/runner/run_suite.py bench/suites/a3a4-pilot.yaml              # the runs; results/<suite>/<date>.jsonl
+python3 bench/runner/summarize.py bench/results/a3a4-pilot/2026-11-26.jsonl # Markdown tables
+```
+
+| Folder             | What's in it                                                                                               |
+| ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `tasks/`           | One folder per task: `PROMPT.md`, `task.yaml`, and `oracle/` with the hidden specs, patches and answer key |
+| `arms/`, `agents/` | How each arm is set up; how Claude Code is called (`run.sh`)                                               |
+| `graders/`         | Build, hidden tests and the review scorer                                                                  |
+| `runner/`          | `run_suite.py`, `summarize.py`, `prices.json`                                                              |
+| `suites/`          | Which tasks, arms and models a batch runs                                                                  |
+| `results/`         | One JSONL row per run                                                                                      |
+
+Transcripts are not in git; they are kept for reading failures.

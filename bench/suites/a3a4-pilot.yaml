@@ -1,6 +1,6 @@
 id: a3a4-pilot
 question: Do the migration (A3) and review (A4) tasks leave room for the kit, with nothing added, on a cheap and a strong model?
-decision: the table in PLAN.md section 6 (ceiling, floor, gap); A4 reports recall instead of a pass count
+decision: the decision rule in bench/README.md (ceiling, floor, gap); A4 reports recall instead of a pass count
 tasks: [signin-signal-forms, review-planted]
 arms: [none]
 models: [claude-haiku-5-5, claude-opus-5-5]

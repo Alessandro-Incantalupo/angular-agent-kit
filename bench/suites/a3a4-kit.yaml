@@ -1,0 +1,11 @@
+id: a3a4-kit
+question: On the two tasks where the no-kit pilot left room (Haiku 0 of 6, Opus 4 of 6), does the kit, or Angular's official skill on Haiku, pass more often, and at what cost?
+decision: compare with the none rows in results/a3a4-pilot/2026-11-26.jsonl (same tasks, k = 3); a gap here earns the full run, none means the measure moves to cost and first-try correctness
+tasks: [signin-signal-forms, review-planted]
+arms: [kit, angular-skills] # angular-skills runs on Haiku only (its arm.yaml)
+models: [claude-haiku-5-5, claude-opus-5-5]
+agent: claude-code
+graders: { build: gate, hidden-tests: gate } # A3 and A4 override this in their task.yaml
+trials: 3
+seed: 7
+budget: { max_usd_per_trial: 3, timeout_min_per_trial: 15 }

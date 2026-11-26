@@ -1,6 +1,6 @@
 id: pilot
 question: On two Angular 22 tasks whose mistakes compile and still behave wrongly, how often does Claude Code pass with nothing added, on a cheap and a strong model?
-decision: go on as planned, make the tasks harder (ceiling), fix a task or grader (floor), or drop the substitution headline; the table is in PLAN.md section 6
+decision: go on as planned, make the tasks harder (ceiling), fix a task or grader (floor), or drop the substitution headline; the table is the decision rule in bench/README.md
 tasks: [signup-stale-hint, user-detail-resource]
 arms: [none]
 models: [claude-haiku-5-5, claude-opus-5-5]
