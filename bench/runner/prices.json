@@ -1,0 +1,10 @@
+{
+  "read": "2026-11-25",
+  "source": "https://www.anthropic.com/pricing (USD per million tokens; cache write = 5-minute cache)",
+  "note": "Base tier. Haiku 5.5 prompts over 100,000 tokens cost 0.50 / 0.625 / 0.05 / 2.50, so the recomputed Haiku cost is a lower bound.",
+  "models": {
+    "claude-opus-5-5": { "input": 4, "cache_write": 5, "cache_read": 0.2, "output": 20 },
+    "claude-sonnet-5-5": { "input": 2, "cache_write": 2.5, "cache_read": 0.1, "output": 10 },
+    "claude-haiku-5-5": { "input": 0.1, "cache_write": 0.125, "cache_read": 0.01, "output": 0.5 }
+  }
+}

@@ -1,0 +1,13 @@
+id: signup-stale-hint
+summary: The sign-up page's "passwords do not match" hint never updates
+kind: bug fix, a real bug
+source: own code that predates the kit # dashboard at 7acf51a, apps/admin-dashboard/src/app/features/auth/sign-up/sign-up.component.ts
+start: base # bench/base/make.sh
+trap: 'passwordsMatch is a computed() over this.form.value, which is not a signal, so it is computed once and never again'
+caught_by: hidden tests only # the build passes on the start state
+oracle_specs: # oracle file -> path in the grader workspace (from its root)
+  oracle/sign-up.hidden.spec.ts: apps/admin-dashboard/src/app/features/auth/sign-up/sign-up.hidden.spec.ts
+checks: >
+  Fail to pass: after the confirm field is touched, the hint shows on a mismatch and goes away once the
+  passwords match. Pass to pass: submit stays disabled while the form is invalid; a valid submit navigates.
+  Any fix that behaves right passes (toSignal on valueChanges, Signal Forms, markForCheck).

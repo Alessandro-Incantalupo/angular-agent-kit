@@ -1,0 +1,14 @@
+id: claude-code
+summary: Claude Code headless (claude -p), project settings only, edits accepted, no prompts; the model is set per trial
+harness: Claude Code CLI
+harness_version: recorded per run (claude --version)
+model: per trial, full id (claude-haiku-5-5, claude-opus-5-5); the resolved id is recorded from modelUsage
+tokens_from: claude -p --output-format stream-json, result line (usage, modelUsage, total_cost_usd, num_turns)
+run: run.sh <workspace> <PROMPT.md> <out.jsonl>
+isolation: >
+  Workspaces under /var/tmp/aak-bench (outside $HOME, so ~/.claude/CLAUDE.md is not picked up from a
+  parent directory; under /tmp the project's own CLAUDE.md did not load), --setting-sources
+  project,local (no user skills, plugins or hooks), --strict-mcp-config (no MCP servers, also not the
+  kit's design-tokens server). The kit arm adds --plugin-dir with a clean copy of the plugin at the tag.
+  Probed before every batch (run_suite.py --probe): the kit arm's init event lists the plugin and no
+  plugin_errors; the none arm lists no plugin.

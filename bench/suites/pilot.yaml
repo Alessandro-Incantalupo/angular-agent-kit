@@ -1,0 +1,15 @@
+id: pilot
+question: On two Angular 22 tasks whose mistakes compile and still behave wrongly, how often does Claude Code pass with nothing added, on a cheap and a strong model?
+decision: go on as planned, make the tasks harder (ceiling), fix a task or grader (floor), or drop the substitution headline; the table is in PLAN.md section 6
+tasks: [signup-stale-hint, user-detail-resource]
+arms: [none]
+models: [claude-haiku-5-5, claude-opus-5-5]
+agent: claude-code
+graders: { build: gate, hidden-tests: gate } # a run passes when both pass
+trials: 3
+seed: 5 # 12 trials, shuffled, one at a time
+budget: { max_usd_per_trial: 3, timeout_min_per_trial: 15 }
+metric_card:
+  goal: a baseline that leaves room for the kit (a ceiling or a floor stops the eval here)
+  metric: accepted runs per model (count of 6), per task (count of 3)
+  guardrail: cost per run (the CLI's estimate, checked against prices.json) and wall time; scope (files changed)

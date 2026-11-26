@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Runner for the kit eval: tasks x arms x models x trials, one trial at a time.
+
+    python3 bench/runner/run_suite.py bench/suites/pilot.yaml --dry-run     # the plan + a workspace check, no agent call
+    python3 bench/runner/run_suite.py bench/suites/pilot.yaml --probe       # one cheap call per arm: is the kit loaded where it should be, and only there
+    python3 bench/runner/run_suite.py bench/suites/pilot.yaml --validate    # graders on start (must fail), reference.patch (must pass),
+                                                                            # oracle/wrong*.patch (must fail), oracle/equivalent*.patch (must pass)
+    python3 bench/runner/run_suite.py bench/suites/pilot.yaml               # the run; rows to bench/results/<suite>/<date>.jsonl
+    python3 bench/runner/run_suite.py bench/suites/pilot.yaml --only 3      # first N trials of the shuffled plan
+    python3 bench/runner/run_suite.py bench/suites/pilot.yaml --out bench/results/pilot/2026-11-26.jsonl   # resume a file from another day
+    python3 bench/runner/run_suite.py bench/suites/pilot.yaml --regrade bench/results/pilot/<date>.jsonl  # after a grader fix
+
+Workspaces live under $BENCH_WORK (default /var/tmp/aak-bench): outside $HOME, so no user-level
+CLAUDE.md is picked up from a parent directory. The oracle never enters a workspace: graders run
+from this repo. Rows already in the results file (same task, arm, model, trial) are skipped, so a
+run can be resumed.
+
+Adapted from the runner of an earlier experiment (a stack knowledge base, SvelteKit tasks).
+Changed here: the model is a dimension of the plan, the kit arm is a --plugin-dir, pass or fail is
+binary (every gate grader passes), uptake of the kit is read from the transcript, and the cost the
+CLI reports is checked against a dated price file.
+"""
+
+import argparse
+import datetime as dt
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent  # bench/
+WORK = Path(os.environ.get("BENCH_WORK", "/var/tmp/aak-bench"))
+ENV = {
+    **os.environ,
+    "MISE_TRUSTED_CONFIG_PATHS": str(WORK),
+    "NX_DAEMON": "false",
+    "NX_NO_CLOUD": "true",
+    "NX_TUI": "false",
+    "CI": "true",
+}
+PROBE_PROMPT = "Reply with the single word: ready."
+
+
+def sh(cmd, cwd=None, check=True, env=None):
+    r = subprocess.run(cmd, cwd=cwd, shell=isinstance(cmd, str), capture_output=True, text=True, env=env or ENV)
+    if check and r.returncode != 0:
+        sys.exit(f"failed: {cmd}\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
+    return r
+
+
+def load(path):
+    return yaml.safe_load(Path(path).read_text())
+
+
+def short(model):
+    return model.replace("claude-", "").split("-")[0]  # claude-haiku-5-5 -> haiku
+
+
+def base_dir():
+    """One built start state, reused by cloning (every dashboard task shares it)."""
+    b = WORK / "base"
+    if not b.exists():
+        WORK.mkdir(parents=True, exist_ok=True)
+        sh([str(ROOT / "base/make.sh"), str(b)])
+    return b
+
+
+def plugin_dir(arm):
+    if not arm.get("plugin"):
+        return None
+    d = WORK / f"{arm['id']}-{arm['version']}"
+    if not d.exists():
+        sh([str(ROOT / "arms" / arm["id"] / "setup.sh"), str(d), str(arm["version"])])
+    return d
+
+
+def fresh_workspace(name):
+    ws = WORK / "runs" / name
+    if ws.exists():
+        shutil.rmtree(ws)
+    ws.parent.mkdir(parents=True, exist_ok=True)
+    sh(["git", "clone", "-q", str(base_dir()), str(ws)])
+    sh("pnpm install --offline --frozen-lockfile", cwd=ws)
+    return ws
+
+
+def grade(task_id, ws, graders):
+    """Each grader is graders/<id>.sh <workspace> <task_dir> and prints {"pass": bool, "details": str}.
+    A run is accepted when every grader marked "gate" passes; "report" graders are shown apart."""
+    passes, details = {}, {}
+    for gid in graders:
+        r = sh([str(ROOT / "graders" / f"{gid}.sh"), str(ws), str(ROOT / "tasks" / task_id)], check=False)
+        try:
+            out = json.loads(r.stdout.strip().splitlines()[-1])
+        except Exception:
+            out = {"pass": False, "details": f"grader crashed: {(r.stderr or r.stdout)[-300:]}"}
+        passes[gid] = bool(out["pass"])
+        details[gid] = out.get("details", "")
+    accepted = all(passes[g] for g, kind in graders.items() if kind == "gate")
+    return accepted, passes, details
+
+
+def diff_scope(ws):
+    sh("git add -A", cwd=ws)
+    r = sh("git diff --cached --numstat -- . ':!pnpm-lock.yaml'", cwd=ws, check=False)
+    files = lines = 0
+    names = []
+    for line in r.stdout.splitlines():
+        a, d, f = line.split("\t")
+        files += 1
+        lines += int(a) + int(d) if a != "-" else 0
+        names.append(f)
+    sh("git diff --cached > ../" + ws.name + ".diff", cwd=ws, check=False)
+    sh("git reset -q", cwd=ws, check=False)
+    return files, lines, names
+
+
+def recompute_cost(model_usage, prices):
+    """Cost from the tokens and the dated price file, as a check on the CLI's own estimate.
+    Base tier only: Haiku requests over 100,000 tokens cost more, so for Haiku this is a lower bound."""
+    total = 0.0
+    for model, u in model_usage.items():
+        p = next((v for k, v in prices["models"].items() if model.startswith(k)), None)
+        if p is None:
+            return None
+        total += (
+            u.get("inputTokens", 0) * p["input"]
+            + u.get("cacheCreationInputTokens", 0) * p["cache_write"]
+            + u.get("cacheReadInputTokens", 0) * p["cache_read"]
+            + u.get("outputTokens", 0) * p["output"]
+        ) / 1e6
+    return round(total, 4)
+
+
+def read_transcript(path, kit_dir, plugin, prices):
+    """Cost, uptake and trace facts from a stream-json transcript."""
+    res, init, tools, uptake, ran = {}, {}, 0, [], []
+    p = Path(path)
+    for line in (p.read_text().splitlines() if p.exists() else []):
+        try:
+            ev = json.loads(line)
+        except Exception:
+            continue
+        if ev.get("type") == "result":
+            res = ev
+        if ev.get("type") == "system" and ev.get("subtype") == "init":
+            init = ev
+        if ev.get("type") == "assistant":
+            for c in ev.get("message", {}).get("content", []):
+                if c.get("type") != "tool_use":
+                    continue
+                tools += 1
+                name, inp = c.get("name"), c.get("input", {})
+                raw = json.dumps(inp)
+                if name == "Skill":
+                    uptake.append("skill:" + str(inp.get("skill") or inp.get("command") or raw[:80]))
+                elif name in ("Agent", "Task") and plugin and plugin in raw:
+                    uptake.append("agent:" + str(inp.get("subagent_type") or raw[:80]))
+                elif kit_dir and str(kit_dir) in raw:
+                    uptake.append("read:" + str(inp.get("file_path") or inp.get("path") or raw[:80]).replace(str(kit_dir) + "/", ""))
+                if name == "Bash":
+                    cmd = inp.get("command", "")
+                    for k in ("nx build", "nx lint"):
+                        if k in cmd:
+                            ran.append(k)
+    u = res.get("usage", {})
+    mu = res.get("modelUsage", {})
+    plugins = [x.get("name") if isinstance(x, dict) else x for x in init.get("plugins", [])]
+    memory = init.get("memory_paths") or {}
+    return {
+        "model": ",".join(mu.keys()) or None,
+        "tokens_in": (u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0)) or None,
+        "tokens_out": u.get("output_tokens"),
+        "cost_usd": res.get("total_cost_usd"),
+        "cost_usd_recomputed": recompute_cost(mu, prices) if mu else None,
+        "turns": res.get("num_turns"),
+        "duration_ms": res.get("duration_ms"),
+        "tool_calls": tools,
+        "is_error": res.get("is_error"),
+        "subtype": res.get("subtype"),
+        "result_text": (res.get("result") or "")[:300],
+        "plugins": plugins,
+        "plugin_errors": init.get("plugin_errors") or [],
+        "memory": memory,
+        "skills_listed": [s for s in init.get("skills", []) if plugin and plugin in str(s)] if init else [],
+        "uptake": uptake,
+        "ran_checks": sorted(set(ran)),
+    }
+
+
+def run_agent(ws, prompt, out, model, kit_dir, agent_name, max_usd):
+    env = {**ENV, "AGENT_MODEL": model, "AGENT_PLUGIN_DIR": str(kit_dir or ""), "AGENT_NAME": agent_name or "", "AGENT_MAX_USD": str(max_usd)}
+    return sh([str(ROOT / "agents/claude-code/run.sh"), str(ws), str(prompt), str(out)], check=False, env=env)
+
+
+def plan(suite, arms):
+    trials = [
+        (t, a, m, k)
+        for t in suite["tasks"]
+        for a in suite["arms"]
+        for m in suite["models"]
+        if m in arms[a].get("models", suite["models"])
+        for k in range(1, suite["trials"] + 1)
+    ]
+    random.Random(suite.get("seed", 5)).shuffle(trials)
+    return trials
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("suite")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--probe", action="store_true")
+    ap.add_argument("--validate", action="store_true")
+    ap.add_argument("--only", type=int)
+    ap.add_argument("--out", help="results file to write or resume (default bench/results/<suite>/<today>.jsonl)")
+    ap.add_argument("--regrade", metavar="RESULTS", help="grade the kept workspaces again (after a grader fix); old results kept as *_v1")
+    args = ap.parse_args()
+    suite = load(args.suite)
+    graders = suite["graders"]
+    arms = {a: load(ROOT / "arms" / a / "arm.yaml") for a in suite["arms"]}
+    prices = json.loads((ROOT / "runner/prices.json").read_text())
+    budget = suite.get("budget", {}).get("max_usd_per_trial", 3)
+
+    if args.regrade:
+        path = Path(args.regrade)
+        rows = [json.loads(l) for l in path.read_text().splitlines()]
+        for r in rows:
+            ws = WORK / "runs" / r["name"]
+            acc, passes, det = grade(r["task"], ws, graders)
+            if acc != r["accepted"]:
+                r.setdefault("accepted_v1", r["accepted"])
+                r.setdefault("grader_details_v1", r["grader_details"])
+            r.update(accepted=acc, grader_pass=passes, grader_details=det)
+            print(f"{r['name']}: {r.get('accepted_v1', acc)} -> {acc}", flush=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        return
+
+    if args.probe:
+        ok = True
+        for a, arm in arms.items():
+            kit = plugin_dir(arm)
+            ws = fresh_workspace(f"probe-{a}")
+            out = WORK / "runs" / f"probe-{a}.jsonl"
+            prompt = WORK / "runs" / "probe-prompt.md"
+            prompt.write_text(PROBE_PROMPT)
+            run_agent(ws, prompt, out, suite["models"][0], kit, None, 0.2)
+            f = read_transcript(out, kit, arm.get("plugin"), prices)
+            # Claude Code's builtin plugins (cc-plugin-*@builtin) load in every arm and count as part of the baseline.
+            extra = [p for p in f["plugins"] if not str(p).startswith("cc-plugin-")]
+            good = (extra == [arm["plugin"]] and not f["plugin_errors"]) if arm.get("plugin") else not extra
+            good &= not f["memory"]
+            ok &= good
+            print(json.dumps({"arm": a, "ok": good, "plugins": f["plugins"], "plugin_errors": f["plugin_errors"], "memory": f["memory"], "kit_skills": f["skills_listed"], "model": f["model"], "cost_usd": f["cost_usd"], "said": f["result_text"][:60]}))
+        sys.exit(0 if ok else 1)
+
+    if args.validate:
+        bad = 0
+        for t in suite["tasks"]:
+            oracle = ROOT / "tasks" / t / "oracle"
+            variants = [("start", None, False), ("reference", ROOT / "tasks" / t / "reference.patch", True)]
+            variants += [(w.stem, w, False) for w in sorted(oracle.glob("wrong*.patch"))]
+            variants += [(e.stem, e, True) for e in sorted(oracle.glob("equivalent*.patch"))]
+            for variant, patch, want in variants:
+                ws = fresh_workspace(f"validate-{t}-{variant}")
+                if patch:
+                    sh(["git", "apply", str(patch)], cwd=ws)
+                acc, passes, det = grade(t, ws, graders)
+                good = acc == want
+                bad += not good
+                print(json.dumps({"task": t, "variant": variant, "want": want, "accepted": acc, "ok": good, "grader_pass": passes, "details": det}), flush=True)
+        sys.exit(1 if bad else 0)
+
+    todo = plan(suite, arms)
+    if args.only:
+        todo = todo[: args.only]
+    out = Path(args.out) if args.out else ROOT / "results" / suite["id"] / f"{dt.date.today().isoformat()}.jsonl"
+    done = set()
+    if out.exists():
+        for line in out.read_text().splitlines():
+            r = json.loads(line)
+            done.add((r["task"], r["arm"], r["model_requested"], r["trial"]))
+    if args.dry_run:
+        print(f"suite {suite['id']}: {len(todo)} trials, graders {graders}, budget ${budget} per trial")
+        for t, a, m, k in todo:
+            print(f"  {'skip' if (t, a, m, k) in done else 'run '} {t} x {a} x {short(m)} x {k}")
+        base_dir()
+        for a in arms.values():
+            print(f"arm {a['id']}: plugin dir {plugin_dir(a)}")
+        ws = fresh_workspace("dry-run")
+        print(f"workspace ok: {ws} (node_modules: {(ws / 'node_modules').exists()})")
+        print("prompts:", all((ROOT / "tasks" / t / "PROMPT.md").exists() for t in suite["tasks"]))
+        print("results ->", out)
+        return
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    versions = {
+        "claude_code": sh("claude --version").stdout.strip(),
+        "dashboard": "7acf51a",
+        "@angular/core": json.loads((base_dir() / "node_modules/@angular/core/package.json").read_text())["version"],
+        "prices": prices["read"],
+    }
+    for t, a, m, k in todo:
+        if (t, a, m, k) in done:
+            continue
+        arm = arms[a]
+        kit = plugin_dir(arm)
+        task = load(ROOT / "tasks" / t / "task.yaml")
+        name = f"{t}--{a}--{short(m)}--{k}"
+        ws = fresh_workspace(name)
+        tr = WORK / "runs" / f"{name}.jsonl"
+        t0 = time.time()
+        run_agent(ws, ROOT / "tasks" / t / "PROMPT.md", tr, m, kit, task.get("kit_agent") if kit else None, budget)
+        wall = round((time.time() - t0) / 60, 2)
+        f = read_transcript(tr, kit, arm.get("plugin"), prices)
+        files, lines, names = diff_scope(ws)
+        acc, passes, det = grade(t, ws, graders)
+        row = {
+            "date": dt.date.today().isoformat(),
+            "suite": suite["id"],
+            "name": name,
+            "task": t,
+            "arm": a,
+            "model_requested": m,
+            "model": f["model"],
+            "trial": k,
+            "accepted": acc,
+            "grader_pass": passes,
+            "grader_details": det,
+            "tokens_in": f["tokens_in"],
+            "tokens_out": f["tokens_out"],
+            "cost_usd": f["cost_usd"],
+            "cost_usd_recomputed": f["cost_usd_recomputed"],
+            "wall_min": wall,
+            "turns": f["turns"],
+            "tool_calls": f["tool_calls"],
+            "end": f["subtype"],
+            "files_changed": files,
+            "lines_changed": lines,
+            "changed": names,
+            "plugins": f["plugins"],
+            "plugin_errors": f["plugin_errors"],
+            "uptake": f["uptake"],
+            "ran_checks": f["ran_checks"],
+            "agent_said": f["result_text"],
+            "failure": "",  # error-analysis code, filled by hand after reading the transcript: REQ CTX API SCOPE TEST ENV
+            "versions": {**versions, **({"kit": arm["version"]} if arm.get("version") else {})},
+        }
+        with out.open("a") as fh:
+            fh.write(json.dumps(row) + "\n")
+        print(f"{name}: accepted {acc} {passes} | {wall} min | ${f['cost_usd']} (check ${f['cost_usd_recomputed']}) | ran {f['ran_checks']} | uptake {len(f['uptake'])}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

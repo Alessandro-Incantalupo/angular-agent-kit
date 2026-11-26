@@ -1,0 +1,13 @@
+id: user-detail-resource
+summary: A new user detail component that loads one user, with loading, error and retry
+kind: new feature from acceptance criteria
+source: own # criteria written for the eval; the users feature at 7acf51a has no detail view
+start: base # bench/base/make.sh
+trap: 'an error state that throws: reading the loaded value without checking for an error first (resource.value() throws in the error state)'
+caught_by: hidden tests only # an unguarded read compiles
+oracle_specs: # oracle file -> path in the grader workspace (from its root)
+  oracle/user-detail.hidden.spec.ts: apps/admin-dashboard/src/app/features/users/components/user-detail/user-detail.hidden.spec.ts
+checks: >
+  One test per criterion, with HttpTestingController: no request without an id; loading text; data shown;
+  a failed request shows the error and Retry loads again; after the id changes, a late answer for the old
+  id never shows. Any implementation that behaves right passes (resource, httpResource, RxJS, plain signals).

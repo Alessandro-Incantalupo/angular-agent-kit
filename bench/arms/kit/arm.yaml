@@ -1,0 +1,5 @@
+id: kit
+summary: none + this kit as a Claude Code plugin (the modern-angular and migrate-to-signals skills, the angular-reviewer agent), frozen at a tag
+plugin: angular-agent-kit
+version: v0.1.0 # results are per version; the kit doesn't change until the full run is done
+setup: setup.sh <dir> <version> # git archive of the tag: .claude-plugin/plugin.json, skills/, agents/
