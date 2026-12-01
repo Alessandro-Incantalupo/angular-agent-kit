@@ -17,11 +17,29 @@ Claude Code got the same Angular 22 tasks with and without the kit, on Haiku 5.5
 | `effect` that copies one signal into another     | 0             | **5**      | 0            | **5**     |
 | `httpResource.value()` read without `hasValue()` | 1             | **5**      | 5            | 5         |
 
-The first reviewer cost Haiku the general bugs: it followed the Angular checklist and stopped there, and its recall on them fell from 0.73 to 0.33. v0.2.0 adds a second pass for general bugs. Haiku is back at 0.73 and finds the off-by-one in 5 of 5 runs. The kit adds about 15% to the cost of an Opus review.
+The first reviewer cost Haiku the general bugs: it followed the Angular checklist and stopped there, and its recall on them fell from 0.73 to 0.33. v0.2.0 adds a second pass for general bugs. Haiku is back at 0.73 and finds the off-by-one in 5 of 5 runs.
+
+The kit makes a review cost more, because the reviewer reads a checklist. Median cost of one Opus review, from Claude Code's list-price estimates:
+
+| Batch                                 | Runs per arm | No kit | Kit    | Difference |
+| ------------------------------------- | ------------ | ------ | ------ | ---------- |
+| Kit v0.1.0, first batch               | 3            | $0.29  | $0.33  | about +15% |
+| Kit v0.1.0, all arms in one batch     | 5            | $0.250 | $0.304 | about +22% |
+| Kit v0.2.0 reviewer (the current one) | 5            | $0.250 | $0.403 | about +60% |
+
+The last row compares two batches run the same day: the v0.2.0 batch had no "no kit" arm. Its second pass for general bugs costs extra reading. On Haiku, a review costs about a cent in every arm ($0.008 without the kit, $0.011 with v0.1.0, $0.013 with v0.2.0).
 
 Where a rule sits matters as much as the rule. In the Signal Forms migration, Haiku passed 1 run in 5 while the `[formRoot]` rule sat in a reference file, because Haiku never loads the skill. With the rule in the skill's description, which is always in its context, it passed 5 of 5.
 
-The limits: 5 runs per cell, so only large gaps mean anything. The fixes in v0.2.0 and v0.3 were written after seeing the failures, so the reruns show they work, not that they generalise. Both models still rarely find the `[innerHTML]` bug (about 1 run in 5).
+### Limits
+
+- **Few runs.** 3 to 5 runs per cell. Only large gaps, like 0 of 10 against 10 of 10, mean anything.
+- **Fixes tuned on the test tasks.** The fixes in v0.2.0 and v0.3 were written after seeing the failures, on the same tasks they were then rerun on. The reruns show the fixes work where they were aimed, not that they generalise.
+- **No held-out task.** No task was kept aside to check the fixes on work they weren't written for.
+- **A small bench.** Four Angular tasks and three release or PR flows, one harness (Claude Code), one model family. It says nothing about Angular work in general.
+- **One bug still slips.** Both models rarely find the `[innerHTML]` bug (about 1 run in 5), with or without the kit.
+
+Every result row, the tasks and the graders are on the [`bench` branch](https://github.com/Alessandro-Incantalupo/angular-agent-kit/blob/bench/bench/README.md#results-so-far).
 
 ## 30-second demo
 
